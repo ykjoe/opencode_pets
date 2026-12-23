@@ -1,4 +1,5 @@
-import { invoke, listen } from 'https://esm.sh/@tauri-apps/api@2';
+// Tauri v2 提供全局 __TAURI__ 对象，无需 CDN 导入
+const { invoke, listen } = window.__TAURI__ || {};
 
 const statusEl = document.getElementById('status');
 const activeEl = document.getElementById('stat-active');

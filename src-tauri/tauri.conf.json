@@ -16,7 +16,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' https://esm.sh;"
+      "csp": "default-src 'self'"
     }
   },
   "bundle": {
