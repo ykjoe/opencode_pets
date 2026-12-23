@@ -7,20 +7,23 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <!-- 背景梅花装饰 -->
+    <div class="bg-plum-blossoms" id="blossoms"></div>
+
     <div id="app">
       <header>
-        <h1>OpenCode Pets</h1>
+        <h1>🐾 OpenCode Pets</h1>
         <div id="status" class="status-indicator disconnected">未连接</div>
       </header>
 
       <main>
-        <div id="pet" class="pet">
-          <div id="pet-face" class="pet-face">🐾</div>
+        <div id="pet" class="pet idle">
+          <div id="pet-face" class="pet-face">😴</div>
           <div id="pet-mood" class="pet-mood">空闲</div>
         </div>
 
         <div class="panel">
-          <h2>对话监控</h2>
+          <h2>📊 对话监控</h2>
           <div class="stat-row">
             <span class="stat-label">活跃对话：</span>
             <span id="stat-active" class="stat-value">0</span>
@@ -39,5 +42,24 @@
     </div>
 
     <script src="./main.js"></script>
+
+    <script>
+      // 生成背景梅花
+      const blossoms = document.getElementById('blossoms');
+      const count = 24;
+      const colors = ['#ef4444', '#f87171', '#fb7185'];
+      for (let i = 0; i < count; i++) {
+        const b = document.createElement('div');
+        b.className = 'plum-blossom';
+        b.textContent = '✿';
+        b.style.left = Math.random() * 100 + 'vw';
+        b.style.top = Math.random() * 100 + 'vh';
+        b.style.fontSize = (1 + Math.random() * 2) + 'rem';
+        b.style.color = colors[Math.floor(Math.random() * colors.length)] + Math.floor(10 + Math.random() * 50) + ')';
+        b.style.animationDelay = (Math.random() * 12) + 's';
+        b.style.animationDuration = (10 + Math.random() * 10) + 's';
+        blossoms.appendChild(b);
+      }
+    </script>
   </body>
 </html>
