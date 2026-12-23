@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode Pets</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>OpenCode Pets</h1>
+        <div id="status" class="status-indicator disconnected">未连接</div>
+      </header>
+
+      <main>
+        <div id="pet" class="pet">
+          <div id="pet-face" class="pet-face">🐾</div>
+          <div id="pet-mood" class="pet-mood">空闲</div>
+        </div>
+
+        <div class="panel">
+          <h2>对话监控</h2>
+          <div class="stat-row">
+            <span class="stat-label">活跃对话：</span>
+            <span id="stat-active" class="stat-value">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">对话总数：</span>
+            <span id="stat-total" class="stat-value">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">服务器：</span>
+            <span id="stat-server" class="stat-value">-</span>
+          </div>
+          <button id="btn-refresh" class="btn">刷新状态</button>
+        </div>
+      </main>
+    </div>
+
+    <script src="./main.js"></script>
+  </body>
+</html>

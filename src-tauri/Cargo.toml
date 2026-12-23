@@ -1,0 +1,12 @@
+[package]
+name = "opencode-pets-tauri"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tauri = { version = "2" }
+opencode_monitor = { path = "../crates/opencode_monitor" }
+serde = { version = "1.0", features = ["derive"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

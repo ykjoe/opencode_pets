@@ -6,6 +6,7 @@ use tracing::{debug, error, info};
 /// OpenCode service.json 配置结构，只取 password 字段。
 #[derive(Debug, Deserialize)]
 pub struct ServiceConfig {
+    /// OpenCode 后台服务器认证密码。
     pub password: String,
 }
 

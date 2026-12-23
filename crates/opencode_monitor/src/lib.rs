@@ -8,6 +8,8 @@
 //! 不启动、不停止、不重启、不代理 OpenCode 进程，也不直接读取
 //! `~/.local/share/opencode/opencode.db`。
 
+/// 认证模块：从 service.json 加载 OpenCode 密码。
+pub mod auth;
 pub mod client;
 pub mod discovery;
 pub mod error;

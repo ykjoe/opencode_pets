@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/opencode_monitor"]
+members = ["crates/opencode_monitor", "src-tauri"]
 
 [dependencies]
 opencode_monitor = { path = "crates/opencode_monitor" }

@@ -1,0 +1,26 @@
+{
+  "productName": "OpenCode Pets",
+  "version": "0.1.0",
+  "identifier": "com.opencodepets.app",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OpenCode Pets",
+        "width": 800,
+        "height": 600,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' https://esm.sh;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}
