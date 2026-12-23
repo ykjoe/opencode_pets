@@ -15,7 +15,7 @@ pub mod discovery;
 pub mod error;
 pub mod model;
 
-pub use client::MonitorClient;
+pub use client::{MonitorClient, ServerEvent};
 pub use discovery::{discover_server, opencode_bin};
 pub use error::MonitorError;
 pub use model::{Conversation, ConversationStatus, MonitorState, parse_conversation_status};

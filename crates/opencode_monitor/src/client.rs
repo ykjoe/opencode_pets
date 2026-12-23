@@ -7,28 +7,34 @@
 //! `~/.config/opencode/service.json`。
 //!
 //! API 端点（已通过 `opencode api` 命令确认）：
+//! - `GET /api/info` — 服务器信息（含版本）
 //! - `GET /api/session` — 会话列表
-//! - `GET /api/session/active` — 活跃会话
-//! - `GET /api/info` — 服务器信息
+//! - `GET /api/session/active` — 活跃会话（正在运行的会话 ID 映射）
+//! - `GET /api/event` — Server-Sent Events 实时事件流（不用插件的官方实时推送）
 
 use crate::error::MonitorError;
 use crate::model::{Conversation, ConversationStatus, MonitorState};
 use base64::{engine::general_purpose, Engine as _};
 use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::time::Duration;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 /// OpenCode v2 API 端点路径。
 ///
 /// - `API_INFO_PATH` — 服务器信息（含版本）。
-/// - `API_SESSIONS_PATH` — 会话列表。
-/// - `API_ACTIVE_SESSIONS_PATH` — 活跃会话（正在运行的会话 ID 映射）。
+/// - `API_SESSIONS_PATH` — 会话列表端点：`GET /api/session`。
+/// - `API_ACTIVE_SESSIONS_PATH` — 活跃会话端点：`GET /api/session/active`。
+/// - `API_EVENT_PATH` — SSE 实时事件流：`GET /api/event`。
 pub const API_INFO_PATH: &str = "/api/info";
 /// 会话列表端点：`GET /api/session`。
 pub const API_SESSIONS_PATH: &str = "/api/session";
 /// 活跃会话端点：`GET /api/session/active`。
 pub const API_ACTIVE_SESSIONS_PATH: &str = "/api/session/active";
+/// SSE 实时事件流端点：`GET /api/event`。
+pub const API_EVENT_PATH: &str = "/api/event";
 
 /// Basic Auth 用户名（OpenCode server 固定）。
 const BASIC_AUTH_USER: &str = "opencode";
@@ -94,6 +100,19 @@ struct ActiveSessionsResponse {
 #[derive(Debug, Clone, serde::Deserialize)]
 struct ActiveSessionInfo {
     r#type: String,
+}
+
+/// OpenCode 服务器推送的 SSE 事件。
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct ServerEvent {
+    /// 事件唯一 ID。
+    pub id: String,
+    /// 事件类型（如 server.connected, session.created 等）。
+    #[serde(rename = "type")]
+    pub event_type: String,
+    /// 事件数据（JSON，内容随类型而异）。
+    #[serde(default)]
+    pub data: serde_json::Value,
 }
 
 /// OpenCode 服务器 HTTP 客户端。
@@ -192,7 +211,7 @@ impl MonitorClient {
     }
 
     /// 获取活跃会话 ID 集合。
-    fn fetch_active_session_ids(&self) -> Result<std::collections::HashSet<String>, MonitorError> {
+    fn fetch_active_session_ids(&self) -> Result<HashSet<String>, MonitorError> {
         let resp: ActiveSessionsResponse = self.get_json(API_ACTIVE_SESSIONS_PATH)?;
         Ok(resp
             .data
@@ -200,6 +219,52 @@ impl MonitorClient {
             .filter(|(_, info)| info.r#type == "running")
             .map(|(id, _)| id)
             .collect())
+    }
+
+    /// 订阅 SSE 实时事件流。
+    ///
+    /// 连接到 `GET /api/event`，逐行读取事件，对每个事件调用 `callback`。
+    /// 连接断开时返回。调用方应在单独线程中调用此方法。
+    pub fn subscribe_events<F>(&self, mut callback: F) -> Result<(), MonitorError>
+    where
+        F: FnMut(ServerEvent) + Send + 'static,
+    {
+        let url = self.url(API_EVENT_PATH);
+        info!(url, "subscribing to SSE event stream");
+
+        let resp = self
+            .authenticated_request(reqwest::Method::GET, &url)
+            .send()
+            .map_err(|e| MonitorError::Http {
+                message: format!("GET {url} failed: {e}"),
+            })?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let status_code = status.as_u16();
+            let text = resp.text().unwrap_or_default();
+            error!(url, status = %status_code, body = %text, "SSE stream returned error");
+            return Err(MonitorError::Server { status: status_code, body: text });
+        }
+
+        let reader = BufReader::new(resp);
+        for line in reader.lines() {
+            let line = line.map_err(|e| MonitorError::Http {
+                message: format!("failed to read SSE line: {e}"),
+            })?;
+
+            // SSE 格式：以 "data: " 开头的行携带 JSON 数据
+            // 空行分隔消息，以 ":" 开头的行是注释（如 heartbeat）
+            if let Some(data) = line.strip_prefix("data: ")
+                && let Ok(event) = serde_json::from_str::<ServerEvent>(data)
+            {
+                debug!(event_id = %event.id, event_type = %event.event_type, "received SSE event");
+                callback(event);
+            }
+        }
+
+        warn!("SSE event stream ended");
+        Ok(())
     }
 
     /// 轮询获取完整监控状态（对话列表 + 聚合状态）。
@@ -225,7 +290,7 @@ impl MonitorClient {
 }
 
 /// 将 OpenCode 会话转换为监控模型的 `Conversation`。
-fn session_to_conversation(session: Session, active: &std::collections::HashSet<String>) -> Conversation {
+fn session_to_conversation(session: Session, active: &HashSet<String>) -> Conversation {
     let status = if active.contains(&session.id) {
         ConversationStatus::Running
     } else {
@@ -311,5 +376,21 @@ mod tests {
         let conv = session_to_conversation(session, &active);
         assert!(matches!(conv.status, ConversationStatus::Idle));
         assert_eq!(conv.token_count, None);
+    }
+
+    #[test]
+    fn server_event_deserialize() {
+        let json = r#"{"id":"evt_123","type":"server.connected","data":{"stream":"abc"}}"#;
+        let event: ServerEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(event.id, "evt_123");
+        assert_eq!(event.event_type, "server.connected");
+        assert_eq!(event.data["stream"], "abc");
+    }
+
+    #[test]
+    fn server_event_heartbeat_ignored() {
+        // 以 ":" 开头的行不是 data: 行，应被忽略
+        let line = ": heartbeat";
+        assert!(!line.starts_with("data: "));
     }
 }

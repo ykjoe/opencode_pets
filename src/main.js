@@ -1,4 +1,4 @@
-import { invoke } from 'https://esm.sh/@tauri-apps/api@2';
+import { invoke, listen } from 'https://esm.sh/@tauri-apps/api@2';
 
 const statusEl = document.getElementById('status');
 const activeEl = document.getElementById('stat-active');
@@ -9,9 +9,10 @@ const petMoodEl = document.getElementById('pet-mood');
 const petEl = document.getElementById('pet');
 const btnRefresh = document.getElementById('btn-refresh');
 
-// 轮询间隔（毫秒），越低延迟越小
-const POLL_INTERVAL_MS = 3000;
+// 轮询间隔（毫秒），作为 SSE 降级方案
+const POLL_INTERVAL_MS = 5000;
 let pollTimer = null;
+let sseConnected = false;
 
 async function update() {
   try {
@@ -59,10 +60,42 @@ function updatePet(state) {
   petEl.className = cls;
 }
 
+// 处理来自 SSE 的实时事件，立即刷新宠物状态
+async function handleMonitorEvent(event) {
+  try {
+    const payload = event.payload;
+    if (!payload) return;
+
+    // 只有与对话状态相关的事件才触发刷新
+    const relevantTypes = [
+      'server.connected',
+      'session.created',
+      'session.updated',
+      'session.deleted',
+      'message.created',
+      'message.updated',
+      'tool.call',
+      'tool.result',
+    ];
+    if (!relevantTypes.includes(payload.event_type)) {
+      return;
+    }
+
+    sseConnected = true;
+    statusEl.textContent = '实时连接';
+    statusEl.className = 'status-indicator connected';
+
+    // 立即获取最新状态
+    await update();
+  } catch (e) {
+    console.error('handleMonitorEvent failed:', e);
+  }
+}
+
 function startPoll() {
   if (pollTimer) clearInterval(pollTimer);
   update();
-  // 时间监听机制：后台定时轮询，即使用户不操作也实时更新宠物状态
+  // 时间监听机制：后台定时轮询，作为 SSE 的降级方案
   pollTimer = setInterval(update, POLL_INTERVAL_MS);
 }
 
@@ -83,7 +116,31 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // 初始化
-startPoll();
+async function init() {
+  await update();
 
-// 卸载时停止轮询
-window.addEventListener('beforeunload', stopPoll);
+  // 启动 SSE 实时订阅（不用插件，官方 API）
+  try {
+    await invoke('monitor_subscribe_events');
+    sseConnected = true;
+    statusEl.textContent = '实时连接';
+    statusEl.className = 'status-indicator connected';
+  } catch (e) {
+    console.error('monitor_subscribe_events failed, falling back to polling:', e);
+    sseConnected = false;
+  }
+
+  // 监听 Tauri 事件：来自 SSE 的实时推送
+  const unlisten = await listen('monitor-event', handleMonitorEvent);
+
+  // 页面卸载时取消监听
+  window.addEventListener('beforeunload', () => {
+    unlisten.then((fn) => fn());
+    stopPoll();
+  });
+
+  // 启动轮询（SSE 降级）
+  startPoll();
+}
+
+init();
