@@ -1,5 +1,8 @@
 // Tauri v2 提供全局 __TAURI__ 对象，无需 CDN 导入
-const { invoke, listen } = window.__TAURI__ || {};
+// invoke/listen 在 __TAURI__.core 下（Tauri v2 架构）
+const tauriCore = window.__TAURI__?.core || window.__TAURI__ || {};
+const invoke = tauriCore.invoke;
+const listen = tauriCore.listen;
 
 const statusEl = document.getElementById('status');
 const activeEl = document.getElementById('stat-active');
