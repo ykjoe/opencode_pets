@@ -1,29 +1,100 @@
 //! HTTP 客户端模块。
 //!
 //! 提供 `MonitorClient`，负责向 OpenCode 后台服务器发送已认证的
-//! HTTP 请求，获取对话列表和监控状态。API 端点路径目前为占位，
-//! 实现阶段需确认真实路径。
+//! HTTP 请求，获取对话列表和监控状态。
+//!
+//! 认证方式：Basic Auth，用户名固定为 `opencode`，密码来自
+//! `~/.config/opencode/service.json`。
+//!
+//! API 端点（已通过 `opencode api` 命令确认）：
+//! - `GET /api/session` — 会话列表
+//! - `GET /api/session/active` — 活跃会话
+//! - `GET /api/info` — 服务器信息
 
 use crate::error::MonitorError;
-use crate::model::{Conversation, MonitorState};
+use crate::model::{Conversation, ConversationStatus, MonitorState};
+use base64::{engine::general_purpose, Engine as _};
 use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
-/// OpenCode v2 API 端点路径占位。
+/// OpenCode v2 API 端点路径。
 ///
-/// TODO: 这些路径在实现阶段需通过 `opencode api` / 抓包确认，见 ARCHITECTURE.md TBD。
-/// 当前使用占位值，实际请求前必须替换为真实端点。
-pub const API_CONVERSATIONS_PATH: &str = "/api/v1/conversations"; // TBD
+/// - `API_INFO_PATH` — 服务器信息（含版本）。
+/// - `API_SESSIONS_PATH` — 会话列表。
+/// - `API_ACTIVE_SESSIONS_PATH` — 活跃会话（正在运行的会话 ID 映射）。
+pub const API_INFO_PATH: &str = "/api/info";
+/// 会话列表端点：`GET /api/session`。
+pub const API_SESSIONS_PATH: &str = "/api/session";
+/// 活跃会话端点：`GET /api/session/active`。
+pub const API_ACTIVE_SESSIONS_PATH: &str = "/api/session/active";
 
-/// OpenCode v2 API 监控状态端点路径占位。
-///
-/// TODO: 同上，实现阶段确认后替换。
-pub const API_STATE_PATH: &str = "/api/v1/monitor/state"; // TBD
+/// Basic Auth 用户名（OpenCode server 固定）。
+const BASIC_AUTH_USER: &str = "opencode";
 
 /// 请求超时时间。
 const REQUEST_TIMEOUT_SECS: u64 = 10;
+
+/// OpenCode 服务器返回的单个会话（原始 API 结构）。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct Session {
+    id: String,
+    title: String,
+    outcome: Option<String>,
+    time: SessionTime,
+    tokens: Option<SessionTokens>,
+}
+
+/// 会话时间戳（毫秒）。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SessionTime {
+    #[allow(dead_code)]
+    created: i64,
+    updated: i64,
+    #[allow(dead_code)]
+    busy: Option<i64>,
+    #[allow(dead_code)]
+    idle: Option<i64>,
+    #[allow(dead_code)]
+    viewed: Option<i64>,
+}
+
+/// 会话 Token 统计。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SessionTokens {
+    input: u64,
+    output: u64,
+    #[allow(dead_code)]
+    reasoning: Option<u64>,
+    #[allow(dead_code)]
+    cache: Option<SessionTokenCache>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[allow(dead_code)]
+struct SessionTokenCache {
+    read: u64,
+    write: u64,
+}
+
+/// `/api/session` 响应包装体。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SessionsResponse {
+    data: Vec<Session>,
+}
+
+/// `/api/session/active` 响应包装体。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ActiveSessionsResponse {
+    data: std::collections::HashMap<String, ActiveSessionInfo>,
+}
+
+/// 活跃会话信息。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ActiveSessionInfo {
+    r#type: String,
+}
 
 /// OpenCode 服务器 HTTP 客户端。
 ///
@@ -57,15 +128,16 @@ impl MonitorClient {
         format!("{}{}", self.base_url.trim_end_matches('/'), path)
     }
 
-    /// 构造认证请求构建器。
+    /// 构造带 Basic Auth 的请求构建器。
     ///
-    /// TODO: 认证 Header 格式（Bearer / Basic / 自定义）在实现阶段确认，
-    /// 见 ARCHITECTURE.md §10 TBD。当前使用 `Authorization: Bearer <password>` 作为占位。
+    /// 使用 `Authorization: Basic <base64("opencode:<password>")>`。
     fn authenticated_request(&self, method: reqwest::Method, url: &str) -> reqwest::blocking::RequestBuilder {
+        let credentials = format!("{BASIC_AUTH_USER}:{}", self.password);
+        let encoded = general_purpose::STANDARD.encode(credentials.as_bytes());
         debug!(url, method = ?method, "building authenticated request");
         self.client
             .request(method, url)
-            .header("Authorization", format!("Bearer {}", self.password))
+            .header("Authorization", format!("Basic {encoded}"))
     }
 
     /// GET 请求并反序列化响应 JSON。
@@ -97,44 +169,51 @@ impl MonitorClient {
         Ok(value)
     }
 
-    /// 获取对话列表。
-    ///
-    /// TODO: 实际端点路径 TBD，当前使用 `API_CONVERSATIONS_PATH` 占位。
-    pub fn fetch_conversations(&self) -> Result<Vec<Conversation>, MonitorError> {
-        info!("fetching conversation list");
-        let convs: Vec<Conversation> = self.get_json(API_CONVERSATIONS_PATH)?;
-        debug!(count = convs.len(), "fetched conversations");
-        Ok(convs)
+    /// 获取服务器信息（含版本）。
+    pub fn fetch_info(&self) -> Result<serde_json::Value, MonitorError> {
+        info!("fetching server info");
+        self.get_json(API_INFO_PATH)
     }
 
-    /// 获取聚合监控状态。
-    ///
-    /// TODO: 实际端点路径 TBD，当前使用 `API_STATE_PATH` 占位。
-    pub fn fetch_state(&self) -> Result<MonitorState, MonitorError> {
-        info!("fetching monitor state");
-        let state: MonitorState = self.get_json(API_STATE_PATH)?;
-        debug!(connected = state.connected, active = state.active_conversations, "fetched monitor state");
-        Ok(state)
+    /// 获取会话列表。
+    pub fn fetch_conversations(&self) -> Result<Vec<Conversation>, MonitorError> {
+        info!("fetching conversation list");
+        let resp: SessionsResponse = self.get_json(API_SESSIONS_PATH)?;
+        let active = self.fetch_active_session_ids().unwrap_or_default();
+
+        let conversations: Vec<Conversation> = resp
+            .data
+            .into_iter()
+            .map(|s| session_to_conversation(s, &active))
+            .collect();
+
+        debug!(count = conversations.len(), "fetched conversations");
+        Ok(conversations)
+    }
+
+    /// 获取活跃会话 ID 集合。
+    fn fetch_active_session_ids(&self) -> Result<std::collections::HashSet<String>, MonitorError> {
+        let resp: ActiveSessionsResponse = self.get_json(API_ACTIVE_SESSIONS_PATH)?;
+        Ok(resp
+            .data
+            .into_iter()
+            .filter(|(_, info)| info.r#type == "running")
+            .map(|(id, _)| id)
+            .collect())
     }
 
     /// 轮询获取完整监控状态（对话列表 + 聚合状态）。
-    ///
-    /// 若服务器没有聚合状态端点，则通过对话列表端点自行聚合。
     pub fn poll_state(&self) -> Result<MonitorState, MonitorError> {
-        // 优先尝试聚合状态端点（若存在）。
-        match self.fetch_state() {
-            Ok(state) => return Ok(state),
-            Err(e) => {
-                warn!(error = %e, "aggregate state endpoint failed, falling back to conversation list");
-            }
-        }
+        // 尝试获取服务器版本。
+        let server_version = self.fetch_info().ok().and_then(|info| {
+            info.get("version").and_then(|v| v.as_str()).map(|s| s.to_string())
+        });
 
-        // 降级：通过对话列表自行聚合。
         let conversations = self.fetch_conversations()?;
         let mut state = MonitorState {
             connected: true,
             server_url: self.base_url.clone(),
-            server_version: None,
+            server_version,
             active_conversations: 0,
             total_conversations: 0,
             conversations,
@@ -145,13 +224,92 @@ impl MonitorClient {
     }
 }
 
+/// 将 OpenCode 会话转换为监控模型的 `Conversation`。
+fn session_to_conversation(session: Session, active: &std::collections::HashSet<String>) -> Conversation {
+    let status = if active.contains(&session.id) {
+        ConversationStatus::Running
+    } else {
+        match session.outcome.as_deref() {
+            Some("succeeded") | Some("") => ConversationStatus::Idle,
+            Some("error") | Some("failed") => ConversationStatus::Error,
+            _ => ConversationStatus::Idle,
+        }
+    };
+
+    let last_message_at = chrono::DateTime::from_timestamp_millis(session.time.updated);
+
+    let token_count = session
+        .tokens
+        .as_ref()
+        .map(|t| t.input + t.output);
+
+    Conversation {
+        id: session.id,
+        title: session.title,
+        status,
+        last_message_at,
+        message_count: 0,
+        token_count,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn client_new_builds() {
         let client = MonitorClient::new("http://127.0.0.1:49374".to_string(), "test-pass".to_string());
         assert!(client.is_ok());
+    }
+
+    #[test]
+    fn session_to_conversation_active_is_running() {
+        let mut active = HashSet::new();
+        active.insert("ses_active".to_string());
+        let session = Session {
+            id: "ses_active".to_string(),
+            title: "Active Chat".to_string(),
+            outcome: None,
+            time: SessionTime {
+                created: 1798036737509,
+                updated: 1798041618806,
+                busy: Some(1798041589043),
+                idle: Some(1798041474931),
+                viewed: Some(1798041474931),
+            },
+            tokens: Some(SessionTokens {
+                input: 100,
+                output: 50,
+                reasoning: None,
+                cache: None,
+            }),
+        };
+        let conv = session_to_conversation(session, &active);
+        assert_eq!(conv.id, "ses_active");
+        assert!(matches!(conv.status, ConversationStatus::Running));
+        assert_eq!(conv.token_count, Some(150));
+    }
+
+    #[test]
+    fn session_to_conversation_succeeded_is_idle() {
+        let active = HashSet::new();
+        let session = Session {
+            id: "ses_done".to_string(),
+            title: "Done Chat".to_string(),
+            outcome: Some("succeeded".to_string()),
+            time: SessionTime {
+                created: 1798036737509,
+                updated: 1798041618806,
+                busy: None,
+                idle: None,
+                viewed: None,
+            },
+            tokens: None,
+        };
+        let conv = session_to_conversation(session, &active);
+        assert!(matches!(conv.status, ConversationStatus::Idle));
+        assert_eq!(conv.token_count, None);
     }
 }
