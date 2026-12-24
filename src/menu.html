@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode Pets Menu</title>
+    <link rel="stylesheet" href="./menu.css" />
+  </head>
+  <body>
+    <!-- 右键菜单独立透明小窗口，在鼠标位置弹出 -->
+    <nav id="pet-menu" class="pet-menu" role="menu" aria-label="OpenCode Pets 菜单">
+      <button class="menu-item" role="menuitem" data-action="settings">
+        <span class="menu-icon">⚙️</span><span>设置…</span>
+      </button>
+      <button class="menu-item" role="menuitem" data-action="logs">
+        <span class="menu-icon">📜</span><span>查看日志</span>
+      </button>
+      <button class="menu-item" role="menuitem" data-action="refresh">
+        <span class="menu-icon">🔄</span><span>刷新状态</span>
+      </button>
+      <div class="menu-sep" role="separator"></div>
+      <button class="menu-item" role="menuitem" data-action="open_opencode">
+        <span class="menu-icon">🌐</span><span>打开 OpenCode</span>
+      </button>
+      <div class="menu-sep" role="separator"></div>
+      <button class="menu-item" role="menuitem" data-action="hide">
+        <span class="menu-icon">🙈</span><span>隐藏宠物</span>
+      </button>
+      <button class="menu-item danger" role="menuitem" data-action="quit">
+        <span class="menu-icon">⏻</span><span>退出</span>
+      </button>
+    </nav>
+
+    <script type="module" src="./menu.js"></script>
+  </body>
+</html>

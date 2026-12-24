@@ -30,6 +30,8 @@ fn main() {
             commands::monitor_get_logs,
             commands::monitor_get_log_path,
             commands::pet_show_context_menu,
+            commands::pet_hide_menu,
+            commands::pet_menu_action,
             commands::pet_start_dragging,
             commands::pet_hide,
             commands::pet_quit,

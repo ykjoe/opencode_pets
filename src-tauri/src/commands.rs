@@ -251,10 +251,25 @@ pub fn monitor_get_log_path() -> Result<String, String> {
 
 // ---------- 悬浮宠物窗口操作 ----------
 
-/// 在鼠标位置弹出原生右键菜单。
+/// 在鼠标位置弹出右键菜单窗口。
 #[command]
-pub fn pet_show_context_menu(window: WebviewWindow) -> Result<(), String> {
-    crate::menu::show_context_menu(&window).map_err(|e| e.to_string())
+pub fn pet_show_context_menu(app: AppHandle) -> Result<(), String> {
+    crate::menu::show_context_menu(&app)
+}
+
+/// 隐藏右键菜单窗口（点击外部、按 Esc 或失焦时由菜单页面调用）。
+#[command]
+pub fn pet_hide_menu(app: AppHandle) -> Result<(), String> {
+    crate::menu::hide_menu_window(&app);
+    Ok(())
+}
+
+/// 执行右键菜单动作：`settings` / `logs` / `refresh` / `open_opencode` / `hide` / `quit`。
+#[command]
+pub fn pet_menu_action(app: AppHandle, action: String) -> Result<(), String> {
+    crate::menu::hide_menu_window(&app);
+    crate::menu::perform_action(&app, &action);
+    Ok(())
 }
 
 /// 开始拖拽宠物窗口。

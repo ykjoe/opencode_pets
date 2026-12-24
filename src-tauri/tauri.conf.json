@@ -22,6 +22,24 @@
         "shadow": false,
         "maximizable": false,
         "minimizable": false
+      },
+      {
+        "label": "menu",
+        "url": "menu.html",
+        "title": "OpenCode Pets Menu",
+        "width": 210,
+        "height": 276,
+        "resizable": false,
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": false,
+        "focus": true,
+        "maximizable": false,
+        "minimizable": false
       }
     ],
     "security": {

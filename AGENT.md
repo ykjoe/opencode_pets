@@ -15,7 +15,7 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 - Read-only monitoring. Never send control commands to the OpenCode server.
 - Frontend must not bypass Tauri commands to access the OpenCode server directly.
 - Auto-discovered port is dynamic. Never hardcode the OpenCode server port.
-- The always-visible UI is the floating pet body only (frameless, transparent, always-on-top window). Do not reintroduce dashboards, headers, backgrounds, or settings controls into the pet page; auxiliary UI belongs in the settings or logs windows opened from the right-click menu.
+- The always-visible UI is the floating pet body only (frameless, transparent, always-on-top window). Do not reintroduce dashboards, headers, backgrounds, or settings controls into the pet page; auxiliary UI belongs in the settings or logs windows opened from the right-click menu. The right-click menu is its own transparent `menu` popup window (`menu.html`), not a native popup menu.
 - Keep multi-server awareness: config stores a server list with stable IDs; monitoring commands take optional `serverId`, SSE payloads carry `server_id`. Do not collapse config back to a single hardcoded endpoint.
 - Settings are persisted in `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`); never log passwords.
 

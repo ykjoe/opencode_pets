@@ -3,7 +3,8 @@
 ## Product Shape
 
 - The only always-visible UI is the pet body inside a frameless, transparent, always-on-top, taskbar-less window (160×160). No header, dashboard, panels, or background decoration.
-- All actions are in a native right-click popup menu on the pet: 设置…, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出.
+- All actions are in a right-click popup menu on the pet: 设置…, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出.
+- The context menu is its own pre-created hidden transparent window (`menu`, `menu.html`, 210×276, always-on-top, no decorations/taskbar), shown at the cursor and clamped to the current monitor bounds. It is NOT a native popup menu (GTK closed native popups on right-button release and misplaced them under scaling). It hides on blur (250 ms post-show guard), Esc, clicking the transparent margin, right-click, or any action click.
 - Settings and logs open as separate normal decorated windows (`settings.html`, `logs.html`) created lazily by the Rust backend.
 - Hiding the pet hides the main window; the system tray icon restores it and offers 显示宠物 / 设置… / 退出.
 
@@ -66,7 +67,9 @@ Config:
 - `monitor_save_config`: normalizes + saves; emits `config-changed` to all windows.
 
 Pet/window:
-- `pet_show_context_menu`: builds and pops the native menu at cursor.
+- `pet_show_context_menu`: positions and focuses the `menu` window at the cursor.
+- `pet_hide_menu`: hides the `menu` window.
+- `pet_menu_action(action)`: hides the `menu` window and performs `settings` / `logs` / `refresh` / `open_opencode` / `hide` / `quit`.
 - `pet_start_dragging`: starts window drag.
 - `pet_hide`, `pet_quit`.
 - `pet_open_settings`, `pet_open_logs`: show/focus or lazily create `settings`/`logs` windows on a separate thread (avoids Windows WebView2 sync-command deadlock).
@@ -77,9 +80,10 @@ Logging:
 
 ## Menu & Tray
 
-- Native popup menu IDs: `pet.settings`, `pet.logs`, `pet.refresh`, `pet.open_opencode`, `pet.hide`, `pet.quit`.
-- Tray IDs: `pet.show`, `pet.settings`, `pet.quit`; tray left click shows/focuses `main`.
-- `pet.refresh` emits `pet-refresh`; `pet.hide` hides `main`; errors from open actions are logged and emitted as `pet-notice`.
+- Context menu window: label `menu`, page `menu.html`, pre-created hidden via `tauri.conf.json`, shown at cursor (`app.cursor_position()`), clamped by the main window's current monitor size/position, focused, and sent a `menu-shown` event for the blur guard. Triggered by `contextmenu` on the pet → `pet_show_context_menu`.
+- Menu actions (frontend `data-action`): `settings`, `logs`, `refresh`, `open_opencode`, `hide`, `quit` → `pet_menu_action`.
+- Tray IDs: `pet.show`, `pet.settings`, `pet.quit`; tray left click shows/focuses `main`; dispatched through the same `perform_action` helper.
+- `refresh` emits `pet-refresh`; `hide` hides `main`; errors from open actions are logged and emitted as `pet-notice`.
 
 ## Logging
 
@@ -91,7 +95,7 @@ Logging:
 ## Frontend Runtime
 
 - Tauri global API enabled via `app.withGlobalTauri: true`; scripts use `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` via shared `tauri.js`.
-- Capability `core:default` on windows `main`, `settings`, `logs`.
+- Capability `core:default` on windows `main`, `menu`, `settings`, `logs`.
 - 5-second polling fallback; SSE events filtered by `server_id` and trigger immediate refresh for relevant types.
 - `config-changed` -> reload active server ID, refresh, resubscribe SSE.
 - No inline scripts; static module scripts only so CSP `default-src 'self'` holds.
