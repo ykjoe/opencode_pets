@@ -16,7 +16,7 @@ export const SKIN_STATES = [
 // 内置 DeepSeek 形象（动画素材来自 dsh-pet，详见 assets/skins/deepseek/NOTICE.txt）
 export const BUILTIN_SKIN = {
   id: BUILTIN_SKIN_ID,
-  name: 'DeepSeek 娘',
+  name: 'DeepSeek 大肥鱼',
   builtin: true,
   description: '内置形象，使用 dsh-pet 的 DeepSeek 透明动画，按状态播放不同动作',
   preview: './assets/skins/deepseek/preview.png',
