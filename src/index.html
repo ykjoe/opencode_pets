@@ -37,29 +37,32 @@
             <span id="stat-server" class="stat-value">-</span>
           </div>
           <button id="btn-refresh" class="btn">刷新状态</button>
+          <div class="hint">右键打开菜单可查看程序日志</div>
         </div>
       </main>
     </div>
 
-    <script type="module" src="./main.js"></script>
+    <!-- 右键菜单 -->
+    <div id="context-menu" class="context-menu hidden">
+      <div id="menu-open-logs" class="context-menu-item">📜 打开日志</div>
+      <div id="menu-refresh" class="context-menu-item">🔄 刷新状态</div>
+    </div>
 
-    <script>
-      // 生成背景梅花
-      const blossoms = document.getElementById('blossoms');
-      const count = 24;
-      const colors = ['#ef4444', '#f87171', '#fb7185'];
-      for (let i = 0; i < count; i++) {
-        const b = document.createElement('div');
-        b.className = 'plum-blossom';
-        b.textContent = '✿';
-        b.style.left = Math.random() * 100 + 'vw';
-        b.style.top = Math.random() * 100 + 'vh';
-        b.style.fontSize = (1 + Math.random() * 2) + 'rem';
-        b.style.color = colors[Math.floor(Math.random() * colors.length)] + Math.floor(10 + Math.random() * 50) + ')';
-        b.style.animationDelay = (Math.random() * 12) + 's';
-        b.style.animationDuration = (10 + Math.random() * 10) + 's';
-        blossoms.appendChild(b);
-      }
-    </script>
+    <!-- 日志面板 -->
+    <div id="log-modal" class="log-modal">
+      <div class="log-dialog">
+        <div class="log-header">
+          <h2>📜 程序日志</h2>
+          <div class="log-actions">
+            <button id="log-refresh" class="btn-small">刷新</button>
+            <button id="log-close" class="btn-small">关闭</button>
+          </div>
+        </div>
+        <div id="log-path" class="log-path"></div>
+        <pre id="log-content" class="log-content">(暂无日志)</pre>
+      </div>
+    </div>
+
+    <script type="module" src="./main.js"></script>
   </body>
 </html>

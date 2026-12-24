@@ -20,8 +20,13 @@ opencode_pets/
 ├── src/main.rs                 # Tauri application entry point
 ├── src-tauri/
 │   ├── Cargo.toml              # Tauri backend crate manifest
-│   ├── src/main.rs             # Tauri boot, command registration
-│   └── src/commands.rs         # Thin Tauri command wrappers over opencode_monitor
+│   ├── capabilities/
+│   │   └── default.json        # Main-window capability (core IPC + events)
+│   ├── tauri.conf.json         # Tauri config (withGlobalTauri enabled)
+│   └── src/
+│       ├── main.rs             # Tauri boot, logging init, command registration
+│       ├── commands.rs         # Thin Tauri command wrappers over opencode_monitor
+│       └── logging.rs          # In-memory + file log sink for diagnostics
 ├── crates/
 │   └── opencode_monitor/       # Core monitoring crate
 │       ├── Cargo.toml
@@ -29,7 +34,7 @@ opencode_pets/
 │           ├── lib.rs          # Public API re-exports
 │           ├── discovery.rs    # Server discovery via `opencode service status`
 │           ├── auth.rs         # Auth credential handling from service.json
-│           ├── client.rs       # HTTP / WebSocket client to OpenCode server
+│           ├── client.rs       # HTTP + SSE client to OpenCode server
 │           └── model.rs        # Conversation / MonitorState data models
 └── src/                        # Web frontend
     ├── index.html
@@ -46,7 +51,7 @@ flowchart TD
     User[User] <-->|Interaction| Frontend[Tauri Web Frontend<br/>Electronic Pet UI]
     Frontend <-->|Tauri IPC<br/>commands / events| Backend[Tauri Rust Backend]
     Backend <-->|Rust function call| Monitor[opencode_monitor crate<br/>Rust core]
-    Monitor <-->|HTTP / WebSocket<br/>local 127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
+    Monitor <-->|HTTP + SSE<br/>local 127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
 
     subgraph ClientSide [OpenCode Pets Client]
         User
@@ -73,14 +78,13 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 
 **Location:** `crates/opencode_monitor/`
 
-**Responsibility:** Discovers, authenticates to, and polls (or subscribes via WebSocket/ACP) an already-running OpenCode background server. Exposes conversation list and monitor state to the Tauri backend via Rust function calls. This crate is a **client terminal**, not a server or manager — it never starts, stops, restarts, or proxies the OpenCode process.
+**Responsibility:** Discovers, authenticates to, polls, and subscribes to real-time events from an already-running OpenCode background server. Exposes conversation list and monitor state to the Tauri backend via Rust function calls. This crate is a **client terminal**, not a server or manager — it never starts, stops, restarts, or proxies the OpenCode process.
 
 **Sub-modules:**
 - `discovery.rs` — Executes `opencode service status`, parses the server URL from stdout (e.g. `http://127.0.0.1:49374`). Port is dynamic; never hardcode.
-- `auth.rs` — Reads the `"password"` field from `~/.config/opencode/service.json` and constructs the authentication header for requests to the OpenCode server.
-- `client.rs` — `reqwest`-based HTTP client (and optional WebSocket/ACP client) that fetches conversation list and status from the OpenCode server.
+- `auth.rs` — Reads the `"password"` field from `~/.config/opencode/service.json`. Requests use HTTP Basic Auth with username `opencode` and that password.
+- `client.rs` — `reqwest` blocking client that fetches conversation list/active state over HTTP and consumes the `GET /api/event` Server-Sent Events stream for real-time `ServerEvent` delivery.
 - `model.rs` — Defines `Conversation`, `ConversationStatus`, `MonitorState` data structures. Detailed schema is in `doc/design.md`.
-- `tauri_bindings.rs` (optional) — Functions exposed to the Tauri backend for command invocation.
 
 **Inputs:** OpenCode server URL (discovered), auth password (from service.json).
 **Outputs:** `MonitorState` struct, `Vec<Conversation>`, connection status.
@@ -92,8 +96,11 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 **Responsibility:** Hosts the desktop window, registers Tauri commands, and calls into `opencode_monitor`. Acts as the bridge between the Rust monitoring core and the Web frontend.
 
 **Files:**
-- `main.rs` — Tauri application boot, plugin registration, command registration.
-- `commands.rs` — Thin wrapper functions that call `opencode_monitor` and return data to the frontend. Command names use `monitor_` prefix (e.g. `monitor_get_state`, `monitor_get_conversations`).
+- `main.rs` — Tauri application boot, logging initialization, command registration.
+- `commands.rs` — Thin wrapper functions that call `opencode_monitor` and return data to the frontend. Command names use `monitor_` prefix: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`. Each connection step is logged for diagnosis.
+- `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated polling errors. Never logs secrets.
+- `capabilities/default.json` — Main-window capability granting `core:default` so frontend `invoke`/`listen` work.
+- `tauri.conf.json` — Enables `app.withGlobalTauri` so the frontend can use `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` without any CDN.
 
 **Inputs:** Tauri commands from frontend.
 **Outputs:** `MonitorState`, conversation list, connection status events.
@@ -105,9 +112,9 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 **Responsibility:** Renders the electronic pet UI and the OpenCode monitoring dashboard. Communicates with the backend exclusively through Tauri commands and events. Never accesses the OpenCode server directly.
 
 **Files:**
-- `index.html` — Entry HTML.
+- `index.html` — Entry HTML, including right-click menu and log panel markup.
 - `style.css` — Self-contained styles, no external CDN (offline-first).
-- `main.js` — Frontend logic, Tauri invoke/listen calls, pet animation rendering.
+- `main.js` — Frontend logic, Tauri invoke/listen calls, pet animation rendering, background blossom generation (CSP-safe, no inline script), SSE event handling, 5-second polling fallback, right-click context menu, and live log viewer.
 
 **Inputs:** Tauri command responses, Tauri events from backend.
 **Outputs:** Tauri commands (read-only requests), UI rendering.
@@ -116,7 +123,7 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 
 **Location:** External system, already running on the local machine.
 
-**Responsibility:** Provides conversation list and status via its v2 API or ACP protocol. Discovered via `opencode service status`. Authenticated via `~/.config/opencode/service.json`.
+**Responsibility:** Provides conversation list, active-session state, server info, and SSE events via its v2 HTTP API. Discovered via `opencode service status`. Authenticated via HTTP Basic Auth using the password in `~/.config/opencode/service.json`.
 
 **Inputs:** Authenticated HTTP/WebSocket requests from `opencode_monitor`.
 **Outputs:** Conversation data, status updates.
@@ -131,13 +138,13 @@ Execute `opencode service status` as a subprocess. Parse the server URL from std
 
 ### 4.2 Authentication
 
-Read the `"password"` field from `~/.config/opencode/service.json`. Construct the authentication header required by the OpenCode server. The exact header format (Bearer / Basic / custom) is TBD during implementation and will be confirmed via `opencode api` or packet capture.
+Read the `"password"` field from `~/.config/opencode/service.json`. Requests send `Authorization: Basic base64("opencode:<password>")`.
 
 ### 4.3 Data Fetching
 
-Only read conversation list and status via the OpenCode v2 API or ACP protocol. Two transport options:
-1. **HTTP polling** (recommended first — simple and reliable).
-2. **WebSocket / ACP** real-time event subscription (optional, lower latency).
+Only read conversation list and status via the OpenCode v2 API (no plugin required):
+1. **HTTP polling** — `GET /api/info` (server version), `GET /api/session` (sessions list), `GET /api/session/active` (running session map). Used for initial state and as a 5-second fallback.
+2. **SSE real-time stream** — `GET /api/event`, consumed in a dedicated background thread on the Tauri backend. Each parsed `ServerEvent` is emitted to the frontend as the `monitor-event` Tauri event; the thread reconnects every 5 seconds if the stream ends or fails.
 
 ### 4.4 Degradation
 
@@ -151,7 +158,8 @@ On network error, authentication failure, or server not running: degrade gracefu
 |------|-----------|-------|
 | `opencode_monitor` sub-modules | Rust function calls | Same crate, direct module calls |
 | Tauri backend ↔ `opencode_monitor` | Rust function calls | `commands.rs` calls crate functions |
-| Tauri backend ↔ Web frontend | Tauri IPC (invoke + listen) | Commands: `monitor_get_state`, `monitor_get_conversations`; Events: `monitor_state_changed`, `monitor_connection_changed` |
+| Tauri backend ↔ Web frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`; Events: `monitor-event` (SSE passthrough) |
+| Frontend ↔ runtime diagnostics | Tauri IPC | Frontend errors go through `monitor_log`; right-click menu opens a log viewer backed by `monitor_get_logs`/`monitor_get_log_path` |
 
 ---
 
@@ -171,6 +179,7 @@ Detailed data model is defined in `doc/design.md`. Summary:
 - **No server management**: Never starts, stops, restarts, or proxies the OpenCode process.
 - **No direct database access**: Never reads `~/.local/share/opencode/opencode.db`; all data comes via the OpenCode API.
 - **Local-only**: Connections limited to `127.0.0.1`. No remote machines.
+- **No secret logging**: Runtime logs never contain the authentication password.
 
 ---
 

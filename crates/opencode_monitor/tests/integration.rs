@@ -1,5 +1,5 @@
 use opencode_monitor::auth::{load_password, service_config_path};
-use opencode_monitor::{discover_server, MonitorClient};
+use opencode_monitor::{MonitorClient, discover_server};
 use std::path::Path;
 
 #[test]
@@ -28,7 +28,10 @@ fn integration_poll_state_against_local_server() {
 
     assert!(state.connected, "should be connected");
     assert!(!state.server_url.is_empty(), "server url should be set");
-    assert!(state.server_version.is_some(), "server version should be set");
+    assert!(
+        state.server_version.is_some(),
+        "server version should be set"
+    );
     eprintln!(
         "Integration test: connected={}, server={}, version={:?}, active={}, total={}, conversations={}",
         state.connected,

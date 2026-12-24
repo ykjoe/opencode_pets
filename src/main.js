@@ -1,40 +1,23 @@
-// Tauri v2 前端入口
-// 支持多种可能的 __TAURI__ 注入路径（兼容不同版本/配置）
+// OpenCode Pets 前端入口
+// Tauri v2 在 app.withGlobalTauri=true 时会注入 window.__TAURI__：
+//   window.__TAURI__.core.invoke   -> invoke
+//   window.__TAURI__.event.listen  -> listen
 
 function getTauriAPI() {
   const tauri = window.__TAURI__;
   if (!tauri) {
-    console.error('[OpenCode Pets] window.__TAURI__ 未定义 - Tauri IPC 未注入');
+    console.error('[OpenCode Pets] window.__TAURI__ 未定义 - 检查 tauri.conf.json 的 app.withGlobalTauri');
     return { invoke: null, listen: null };
   }
 
-  // 记录完整结构用于调试
-  console.log('[OpenCode Pets] __TAURI__ 结构:', Object.keys(tauri));
-  if (tauri.core) console.log('[OpenCode Pets] __TAURI__.core:', Object.keys(tauri.core));
-  if (tauri.event) console.log('[OpenCode Pets] __TAURI__.event:', Object.keys(tauri.event));
-
-  // Tauri v2 标准路径
-  const invoke = tauri.core?.invoke;
-  const listen = tauri.event?.listen;
-
-  // 兼容旧版/非标准路径
-  const altInvoke = tauri.invoke || tauri.core?.tauri?.invoke;
-  const altListen = tauri.listen || tauri.event?.tauri?.listen;
-
+  console.log('[OpenCode Pets] __TAURI__ keys:', Object.keys(tauri));
   return {
-    invoke: invoke || altInvoke || null,
-    listen: listen || altListen || null,
+    invoke: tauri.core?.invoke || tauri.invoke || null,
+    listen: tauri.event?.listen || tauri.listen || null,
   };
 }
 
 const { invoke, listen } = getTauriAPI();
-
-if (!invoke) {
-  console.error('[OpenCode Pets] invoke 未找到 - 检查 tauri.conf.json 的 security.csp 和 frontendDist');
-}
-if (!listen) {
-  console.error('[OpenCode Pets] listen 未找到 - 检查 tauri.conf.json 的 security.csp 和 frontendDist');
-}
 
 const statusEl = document.getElementById('status');
 const activeEl = document.getElementById('stat-active');
@@ -45,48 +28,67 @@ const petMoodEl = document.getElementById('pet-mood');
 const petEl = document.getElementById('pet');
 const btnRefresh = document.getElementById('btn-refresh');
 
+// 右键菜单与日志面板元素
+const contextMenuEl = document.getElementById('context-menu');
+const menuOpenLogsEl = document.getElementById('menu-open-logs');
+const menuRefreshEl = document.getElementById('menu-refresh');
+const logModalEl = document.getElementById('log-modal');
+const logContentEl = document.getElementById('log-content');
+const logPathEl = document.getElementById('log-path');
+const logCloseEl = document.getElementById('log-close');
+const logRefreshEl = document.getElementById('log-refresh');
+
 // 轮询间隔（毫秒），作为 SSE 降级方案
 const POLL_INTERVAL_MS = 5000;
 let pollTimer = null;
+let logTimer = null;
 let sseConnected = false;
+let lastError = null;
 
-async function safeInvoke(cmd, args) {
-  if (!invoke) {
-    throw new Error('invoke 不可用 - Tauri IPC 未注入');
-  }
+// 把前端日志发送到后端统一日志文件（后端不可用时静默忽略）
+function uiLog(level, message) {
+  if (!invoke) return;
   try {
-    return await invoke(cmd, args);
-  } catch (e) {
-    console.error(`[OpenCode Pets] invoke('${cmd}') 失败:`, e);
-    throw e;
+    Promise.resolve(invoke('monitor_log', { level, message })).catch(() => {});
+  } catch {
+    // 忽略
   }
 }
 
-async function safeListen(event, handler) {
-  if (!listen) {
-    throw new Error('listen 不可用 - Tauri IPC 未注入');
+function logErrorOnce(message) {
+  if (lastError === message) return;
+  lastError = message;
+  uiLog('ERROR', message);
+}
+
+function clearLastError() {
+  if (lastError === null) return;
+  lastError = null;
+  uiLog('INFO', 'monitor_init 已恢复连接');
+}
+
+async function safeInvoke(cmd, args) {
+  if (!invoke) {
+    throw new Error('Tauri invoke 不可用（window.__TAURI__.core.invoke 缺失）');
   }
-  try {
-    return await listen(event, handler);
-  } catch (e) {
-    console.error(`[OpenCode Pets] listen('${event}') 失败:`, e);
-    throw e;
-  }
+  return await invoke(cmd, args);
 }
 
 async function update() {
   try {
     const state = await safeInvoke('monitor_init');
-    console.log('[OpenCode Pets] monitor_init 成功:', state);
-    statusEl.textContent = '已连接';
+    clearLastError();
+    statusEl.textContent = sseConnected ? '实时连接' : '已连接';
     statusEl.className = 'status-indicator connected';
     activeEl.textContent = state.active_conversations;
     totalEl.textContent = state.total_conversations;
     serverEl.textContent = state.server_url || '-';
     updatePet(state);
   } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
     statusEl.textContent = '未连接';
     statusEl.className = 'status-indicator disconnected';
+    logErrorOnce(`monitor_init 失败: ${msg}`);
     console.error('[OpenCode Pets] monitor_init 失败:', e);
   }
 }
@@ -127,6 +129,10 @@ async function handleMonitorEvent(event) {
     const payload = event.payload;
     if (!payload) return;
 
+    sseConnected = true;
+    statusEl.textContent = '实时连接';
+    statusEl.className = 'status-indicator connected';
+
     // 只有与对话状态相关的事件才触发刷新
     const relevantTypes = [
       'server.connected',
@@ -141,12 +147,6 @@ async function handleMonitorEvent(event) {
     if (!relevantTypes.includes(payload.event_type)) {
       return;
     }
-
-    sseConnected = true;
-    statusEl.textContent = '实时连接';
-    statusEl.className = 'status-indicator connected';
-
-    // 立即获取最新状态
     await update();
   } catch (e) {
     console.error('[OpenCode Pets] handleMonitorEvent 失败:', e);
@@ -167,6 +167,110 @@ function stopPoll() {
   }
 }
 
+// ---------- 日志面板 ----------
+
+async function refreshLogs() {
+  if (!logModalEl.classList.contains('open')) return;
+  try {
+    const lines = await safeInvoke('monitor_get_logs');
+    const path = await safeInvoke('monitor_get_log_path');
+    logPathEl.textContent = path || '';
+    const text = (lines || []).join('\n');
+    logContentEl.textContent = text || '(暂无日志)';
+    logContentEl.scrollTop = logContentEl.scrollHeight;
+  } catch (e) {
+    logContentEl.textContent = `读取日志失败: ${e}`;
+  }
+}
+
+function openLogModal() {
+  logModalEl.classList.add('open');
+  refreshLogs();
+  if (logTimer) clearInterval(logTimer);
+  logTimer = setInterval(refreshLogs, 1000);
+}
+
+function closeLogModal() {
+  logModalEl.classList.remove('open');
+  if (logTimer) {
+    clearInterval(logTimer);
+    logTimer = null;
+  }
+}
+
+logCloseEl.addEventListener('click', closeLogModal);
+logRefreshEl.addEventListener('click', refreshLogs);
+logModalEl.addEventListener('click', (e) => {
+  if (e.target === logModalEl) closeLogModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeLogModal();
+    hideContextMenu();
+  }
+});
+
+// ---------- 右键菜单 ----------
+
+function hideContextMenu() {
+  contextMenuEl.classList.add('hidden');
+}
+
+function showContextMenu(x, y) {
+  contextMenuEl.classList.remove('hidden');
+  const menuWidth = contextMenuEl.offsetWidth || 160;
+  const menuHeight = contextMenuEl.offsetHeight || 80;
+  const left = Math.min(x, window.innerWidth - menuWidth - 4);
+  const top = Math.min(y, window.innerHeight - menuHeight - 4);
+  contextMenuEl.style.left = `${Math.max(4, left)}px`;
+  contextMenuEl.style.top = `${Math.max(4, top)}px`;
+}
+
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  showContextMenu(e.clientX, e.clientY);
+});
+
+document.addEventListener('click', (e) => {
+  if (!contextMenuEl.contains(e.target)) {
+    hideContextMenu();
+  }
+});
+
+window.addEventListener('blur', hideContextMenu);
+
+menuOpenLogsEl.addEventListener('click', () => {
+  hideContextMenu();
+  openLogModal();
+});
+
+menuRefreshEl.addEventListener('click', () => {
+  hideContextMenu();
+  update();
+});
+
+// ---------- 背景梅花 ----------
+
+function generateBlossoms() {
+  const blossoms = document.getElementById('blossoms');
+  if (!blossoms) return;
+  const count = 24;
+  const colors = ['#ef4444', '#f87171', '#fb7185'];
+  for (let i = 0; i < count; i++) {
+    const b = document.createElement('div');
+    b.className = 'plum-blossom';
+    b.textContent = '✿';
+    b.style.left = Math.random() * 100 + 'vw';
+    b.style.top = Math.random() * 100 + 'vh';
+    b.style.fontSize = 1 + Math.random() * 2 + 'rem';
+    b.style.color = colors[Math.floor(Math.random() * colors.length)];
+    b.style.opacity = String(0.15 + Math.random() * 0.35);
+    b.style.animationDelay = Math.random() * 12 + 's';
+    b.style.animationDuration = 10 + Math.random() * 10 + 's';
+    blossoms.appendChild(b);
+  }
+}
+
 btnRefresh.addEventListener('click', update);
 
 // 页面可见性监听：切回标签页时立即刷新一次
@@ -178,7 +282,15 @@ document.addEventListener('visibilitychange', () => {
 
 // 初始化
 async function init() {
-  console.log('[OpenCode Pets] 初始化开始');
+  generateBlossoms();
+  uiLog('INFO', `前端初始化，__TAURI__=${window.__TAURI__ ? '已注入' : '缺失'}`);
+
+  if (!invoke) {
+    statusEl.textContent = 'IPC 不可用';
+    statusEl.className = 'status-indicator disconnected';
+    return;
+  }
+
   await update();
 
   // 启动 SSE 实时订阅（不用插件，官方 API）
@@ -187,29 +299,27 @@ async function init() {
     sseConnected = true;
     statusEl.textContent = '实时连接';
     statusEl.className = 'status-indicator connected';
-    console.log('[OpenCode Pets] SSE 订阅启动成功');
+    uiLog('INFO', 'SSE 订阅启动成功');
   } catch (e) {
     console.error('[OpenCode Pets] monitor_subscribe_events 失败，降级轮询:', e);
+    uiLog('ERROR', `monitor_subscribe_events 失败: ${e}`);
     sseConnected = false;
   }
 
   // 监听 Tauri 事件：来自 SSE 的实时推送
   try {
-    const unlisten = await safeListen('monitor-event', handleMonitorEvent);
-    console.log('[OpenCode Pets] 事件监听器已注册');
-
-    // 页面卸载时取消监听
+    const unlisten = await listen('monitor-event', handleMonitorEvent);
     window.addEventListener('beforeunload', () => {
       unlisten.then((fn) => fn && fn());
       stopPoll();
     });
   } catch (e) {
-    console.error('[OpenCode Pets] 事件监听注册失败:', e);
+    console.error('[OpenCode Pets] listen 注册失败:', e);
+    uiLog('ERROR', `listen('monitor-event') 注册失败: ${e}`);
   }
 
   // 启动轮询（SSE 降级）
   startPoll();
-  console.log('[OpenCode Pets] 初始化完成');
 }
 
 init();

@@ -22,15 +22,13 @@ pub fn service_config_path() -> String {
 pub fn load_password(path: &Path) -> Result<String, MonitorError> {
     debug!(path = ?path, "loading OpenCode service password");
 
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| MonitorError::Auth {
-            message: format!("failed to read {path:?}: {e}"),
-        })?;
+    let content = std::fs::read_to_string(path).map_err(|e| MonitorError::Auth {
+        message: format!("failed to read {path:?}: {e}"),
+    })?;
 
-    let config: ServiceConfig = serde_json::from_str(&content)
-        .map_err(|e| MonitorError::Auth {
-            message: format!("failed to parse {path:?}: {e}"),
-        })?;
+    let config: ServiceConfig = serde_json::from_str(&content).map_err(|e| MonitorError::Auth {
+        message: format!("failed to parse {path:?}: {e}"),
+    })?;
 
     if config.password.is_empty() {
         error!(path = ?path, "password field is empty");

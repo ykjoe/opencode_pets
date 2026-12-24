@@ -14,7 +14,7 @@
 
 use crate::error::MonitorError;
 use crate::model::{Conversation, ConversationStatus, MonitorState};
-use base64::{engine::general_purpose, Engine as _};
+use base64::{Engine as _, engine::general_purpose};
 use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
 use std::collections::HashSet;
@@ -150,7 +150,11 @@ impl MonitorClient {
     /// 构造带 Basic Auth 的请求构建器。
     ///
     /// 使用 `Authorization: Basic <base64("opencode:<password>")>`。
-    fn authenticated_request(&self, method: reqwest::Method, url: &str) -> reqwest::blocking::RequestBuilder {
+    fn authenticated_request(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+    ) -> reqwest::blocking::RequestBuilder {
         let credentials = format!("{BASIC_AUTH_USER}:{}", self.password);
         let encoded = general_purpose::STANDARD.encode(credentials.as_bytes());
         debug!(url, method = ?method, "building authenticated request");
@@ -177,14 +181,16 @@ impl MonitorClient {
         if !status.is_success() {
             let status_code = status.as_u16();
             error!(url, status = %status_code, body = %text, "OpenCode server returned error");
-            return Err(MonitorError::Server { status: status_code, body: text });
+            return Err(MonitorError::Server {
+                status: status_code,
+                body: text,
+            });
         }
 
         debug!(url, status = %status, "successful GET response");
-        let value: T = serde_json::from_str(&text)
-            .map_err(|e| MonitorError::Json {
-                message: format!("failed to parse response from {url}: {e}"),
-            })?;
+        let value: T = serde_json::from_str(&text).map_err(|e| MonitorError::Json {
+            message: format!("failed to parse response from {url}: {e}"),
+        })?;
         Ok(value)
     }
 
@@ -244,7 +250,10 @@ impl MonitorClient {
             let status_code = status.as_u16();
             let text = resp.text().unwrap_or_default();
             error!(url, status = %status_code, body = %text, "SSE stream returned error");
-            return Err(MonitorError::Server { status: status_code, body: text });
+            return Err(MonitorError::Server {
+                status: status_code,
+                body: text,
+            });
         }
 
         let reader = BufReader::new(resp);
@@ -271,7 +280,9 @@ impl MonitorClient {
     pub fn poll_state(&self) -> Result<MonitorState, MonitorError> {
         // 尝试获取服务器版本。
         let server_version = self.fetch_info().ok().and_then(|info| {
-            info.get("version").and_then(|v| v.as_str()).map(|s| s.to_string())
+            info.get("version")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
         });
 
         let conversations = self.fetch_conversations()?;
@@ -303,10 +314,7 @@ fn session_to_conversation(session: Session, active: &HashSet<String>) -> Conver
 
     let last_message_at = chrono::DateTime::from_timestamp_millis(session.time.updated);
 
-    let token_count = session
-        .tokens
-        .as_ref()
-        .map(|t| t.input + t.output);
+    let token_count = session.tokens.as_ref().map(|t| t.input + t.output);
 
     Conversation {
         id: session.id,
@@ -325,7 +333,10 @@ mod tests {
 
     #[test]
     fn client_new_builds() {
-        let client = MonitorClient::new("http://127.0.0.1:49374".to_string(), "test-pass".to_string());
+        let client = MonitorClient::new(
+            "http://127.0.0.1:49374".to_string(),
+            "test-pass".to_string(),
+        );
         assert!(client.is_ok());
     }
 
