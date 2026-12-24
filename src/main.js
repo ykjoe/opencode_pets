@@ -6,7 +6,7 @@ import { getTauriAPI } from './tauri.js';
 const { invoke, listen } = getTauriAPI();
 
 const petEl = document.getElementById('pet');
-const petFaceEl = document.getElementById('pet-face');
+const petBadgeEl = document.getElementById('pet-badge');
 const petBubbleEl = document.getElementById('pet-bubble');
 
 // 轮询间隔（毫秒），作为 SSE 的降级方案
@@ -21,14 +21,15 @@ let lastError = null;
 let activeServerId = null;
 let currentState = null;
 
+// 互斥大状态：表情/眼神/嘴巴/光晕/动画由 style.css 中对应的 behavior-* 类切换
 const BEHAVIORS = {
-  disconnected: { face: '😢', text: '找不到 OpenCode' },
-  error: { face: '😰', text: '出错了！' },
-  busy: { face: '😵‍💫', text: '好忙呀…' },
-  tool: { face: '🛠️', text: '调用工具中' },
-  waiting: { face: '🥺', text: '等你回复' },
-  working: { face: '😺', text: '工作中' },
-  idle: { face: '😴', text: '空闲' },
+  disconnected: { text: '找不到 OpenCode', badge: '' },
+  error: { text: '出错了！', badge: '💢' },
+  busy: { text: '好忙呀…', badge: '💫' },
+  tool: { text: '调用工具中', badge: '🔧' },
+  waiting: { text: '等你回复', badge: '❓' },
+  working: { text: '工作中', badge: '✨' },
+  idle: { text: '空闲', badge: '' },
 };
 
 // ---------- Tauri 调用辅助 ----------
@@ -90,7 +91,8 @@ function applyBehavior(behavior, state) {
     'behavior-disconnected',
   );
   petEl.classList.add(`behavior-${behavior}`);
-  petFaceEl.textContent = info.face;
+  petBadgeEl.textContent = info.badge || '';
+  petBadgeEl.className = info.badge ? 'pet-badge show' : 'pet-badge';
 
   const lines = [info.text];
   if (state && state.connected) {

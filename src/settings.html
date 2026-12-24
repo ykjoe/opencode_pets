@@ -10,7 +10,7 @@
     <header class="panel-header">
       <h1>OpenCode Pets · 设置</h1>
       <p class="panel-subtitle">
-        配置宠物要监控的 OpenCode 服务器。保存后宠物会自动重新连接；可配置多个服务器，供后续多宠物轮询显示使用。
+        配置宠物要监控的 OpenCode 服务器以及窗口外观；保存后立即生效，宠物会自动重新连接。
       </p>
     </header>
 
@@ -18,9 +18,54 @@
       <section>
         <div class="section-head">
           <h2>OpenCode 服务器</h2>
-          <button id="btn-add" class="btn small">＋ 添加服务器</button>
+          <div class="section-actions">
+            <button id="btn-probe" class="btn small">重新探测</button>
+            <button id="btn-add" class="btn small">＋ 添加服务器</button>
+          </div>
         </div>
-        <div id="server-list" class="server-list"></div>
+        <div class="server-table">
+          <div class="server-table-head">
+            <span></span>
+            <span>名称</span>
+            <span>地址</span>
+            <span>密码</span>
+            <span>状态 / 版本</span>
+            <span></span>
+          </div>
+          <div id="server-list" class="server-list"></div>
+        </div>
+        <p class="hint-text">
+          每行左侧的单选按钮表示当前宠物正在监控的服务器。“本地 OpenCode”由自动发现获得实际地址和版本；
+          自定义服务器的地址留空时也会自动发现，密码留空时读取 ~/.config/opencode/service.json。
+        </p>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>宠物与外观</h2>
+        </div>
+        <div class="option-card">
+          <label class="option-row" for="opt-always-on-top">
+            <div>
+              <div class="option-title">窗口置顶</div>
+              <div class="option-desc">宠物始终显示在其他窗口上方（关闭后可能被其他窗口遮挡）</div>
+            </div>
+            <input id="opt-always-on-top" type="checkbox" class="switch" />
+          </label>
+        </div>
+        <div class="option-card">
+          <div class="option-row">
+            <div>
+              <div class="option-title">界面主题</div>
+              <div class="option-desc">右键菜单、设置和日志窗口的背景色；跟随系统时使用系统的亮色/暗色设置</div>
+            </div>
+            <select id="opt-theme" class="select">
+              <option value="system">跟随系统</option>
+              <option value="light">亮色</option>
+              <option value="dark">暗色</option>
+            </select>
+          </div>
+        </div>
       </section>
     </main>
 

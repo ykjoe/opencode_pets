@@ -1,8 +1,9 @@
 // 日志窗口逻辑：实时显示后端内存日志与日志文件路径
 
 import { getTauriAPI } from './tauri.js';
+import { loadTheme } from './theme.js';
 
-const { invoke } = getTauriAPI();
+const { invoke, listen } = getTauriAPI();
 
 const pathEl = document.getElementById('log-path');
 const contentEl = document.getElementById('log-content');
@@ -30,6 +31,11 @@ async function refreshLogs() {
 }
 
 refreshBtn.addEventListener('click', refreshLogs);
+
+loadTheme(invoke);
+if (listen) {
+  listen('config-changed', () => loadTheme(invoke)).catch(() => {});
+}
 
 refreshLogs();
 const timer = setInterval(refreshLogs, 1000);

@@ -35,15 +35,49 @@ pub struct ServerProfile {
     pub password: String,
 }
 
+/// 界面主题偏好。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    /// 跟随系统亮色/暗色设置。
+    #[default]
+    System,
+    /// 强制亮色。
+    Light,
+    /// 强制暗色。
+    Dark,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// 应用持久化配置。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
-    /// 用户配置的服务器列表。
+    /// 用户配置的服务器列表（自动发现的本地 OpenCode 不在此列表中，由 `active_server_id = None` 表示）。
     #[serde(default)]
     pub servers: Vec<ServerProfile>,
-    /// 当前宠物监控的服务器 ID；`None` 表示自动发现本地 OpenCode。
+    /// 当前宠物监控的服务器 ID；`None` 表示自动发现的本地 OpenCode。
     #[serde(default)]
     pub active_server_id: Option<String>,
+    /// 宠物窗口是否始终置顶。
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    /// 菜单、设置、日志等界面窗口的主题偏好。
+    #[serde(default)]
+    pub theme: ThemePreference,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            servers: Vec::new(),
+            active_server_id: None,
+            always_on_top: true,
+            theme: ThemePreference::System,
+        }
+    }
 }
 
 /// 配置文件路径：`$XDG_CONFIG_HOME/opencode-pets/config.json`。
@@ -203,6 +237,7 @@ mod tests {
                 password: " secret ".to_string(),
             }],
             active_server_id: None,
+            ..AppConfig::default()
         };
         let normalized = normalize_config(cfg).unwrap();
         let s = &normalized.servers[0];
@@ -222,6 +257,7 @@ mod tests {
                 password: String::new(),
             }],
             active_server_id: None,
+            ..AppConfig::default()
         };
         assert!(normalize_config(cfg).is_err());
     }
@@ -236,9 +272,18 @@ mod tests {
                 password: String::new(),
             }],
             active_server_id: Some("missing".to_string()),
+            ..AppConfig::default()
         };
         let normalized = normalize_config(cfg).unwrap();
         assert_eq!(normalized.active_server_id, None);
+    }
+
+    #[test]
+    fn missing_optional_fields_fall_back_to_defaults() {
+        let cfg: AppConfig =
+            serde_json::from_str(r#"{"servers":[],"active_server_id":null}"#).unwrap();
+        assert!(cfg.always_on_top);
+        assert_eq!(cfg.theme, ThemePreference::System);
     }
 
     #[test]
@@ -251,6 +296,7 @@ mod tests {
                 password: String::new(),
             }],
             active_server_id: Some("srv-1".to_string()),
+            ..AppConfig::default()
         };
         assert_eq!(
             find_server(&cfg, Some("srv-1")).map(|s| s.name.as_str()),

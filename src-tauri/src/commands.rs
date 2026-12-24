@@ -1,4 +1,4 @@
-use crate::config::{self, AppConfig, ServerProfile};
+use crate::config::{self, AppConfig, ServerProfile, ThemePreference};
 use crate::logging;
 use opencode_monitor::auth::{load_password, service_config_path};
 use opencode_monitor::{MonitorClient, ServerEvent, discover_server};
@@ -218,6 +218,7 @@ pub fn monitor_get_config() -> Result<AppConfig, String> {
 #[command]
 pub fn monitor_save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     let saved = config::save_config(config)?;
+    apply_window_settings(&app, &saved);
     logging::log(
         "INFO",
         format!(
@@ -228,6 +229,88 @@ pub fn monitor_save_config(app: AppHandle, config: AppConfig) -> Result<AppConfi
     );
     let _ = app.emit("config-changed", serde_json::json!({ "ok": true }));
     Ok(saved)
+}
+
+/// 服务器探测结果（用于设置页表格展示地址、版本与连接状态）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ServerProbe {
+    /// 实际使用的服务器地址（自动发现失败时为空）。
+    pub server_url: String,
+    /// 服务器版本，未知时为空。
+    pub server_version: Option<String>,
+    /// 是否成功连接并读取到状态。
+    pub connected: bool,
+    /// 失败原因，成功时为空。
+    pub error: Option<String>,
+}
+
+/// 探测指定服务器（`server_id = None` 为自动发现的本地 OpenCode）。
+///
+/// 与 `monitor_init` 不同，探测失败不返回 `Err`，而是把错误放进 `ServerProbe::error`，
+/// 供设置页在服务器表格中展示状态。
+#[command]
+pub fn monitor_probe_server(server_id: Option<String>) -> Result<ServerProbe, String> {
+    let url_hint = config::load_config()
+        .servers
+        .iter()
+        .find(|s| server_id.as_deref() == Some(s.id.as_str()))
+        .map(|s| s.url.clone())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_default();
+
+    match resolve_connection(server_id.as_deref()) {
+        Ok(conn) => {
+            match MonitorClient::new(conn.url.clone(), conn.password).and_then(|c| c.poll_state()) {
+                Ok(state) => Ok(ServerProbe {
+                    server_url: state.server_url,
+                    server_version: state.server_version,
+                    connected: true,
+                    error: None,
+                }),
+                Err(e) => Ok(ServerProbe {
+                    server_url: conn.url,
+                    server_version: None,
+                    connected: false,
+                    error: Some(e.to_string()),
+                }),
+            }
+        }
+        Err(e) => {
+            // 解析失败时尽量补充地址信息（自动发现模式下单独尝试发现）
+            let url = if url_hint.is_empty() && server_id.is_none() {
+                discover_server().unwrap_or_default()
+            } else {
+                url_hint
+            };
+            Ok(ServerProbe {
+                server_url: url,
+                server_version: None,
+                connected: false,
+                error: Some(e),
+            })
+        }
+    }
+}
+
+/// 把配置中的窗口相关设置应用到当前所有窗口。
+pub fn apply_window_settings(app: &AppHandle, cfg: &AppConfig) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_always_on_top(cfg.always_on_top);
+    }
+    let theme = theme_to_tauri(cfg.theme);
+    for label in ["main", "menu", "settings", "logs"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_theme(theme);
+        }
+    }
+}
+
+fn theme_to_tauri(theme: ThemePreference) -> Option<tauri::Theme> {
+    match theme {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(tauri::Theme::Light),
+        ThemePreference::Dark => Some(tauri::Theme::Dark),
+    }
 }
 
 /// 由前端追加一条日志。
@@ -324,8 +407,8 @@ pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
         SETTINGS_WINDOW_LABEL,
         "OpenCode Pets 设置",
         "settings.html",
-        560.0,
-        620.0,
+        760.0,
+        640.0,
     )
 }
 
@@ -381,6 +464,8 @@ fn open_sub_window(
 
         match result {
             Ok(window) => {
+                let cfg = config::load_config();
+                let _ = window.set_theme(theme_to_tauri(cfg.theme));
                 let _ = window.set_focus();
                 logging::log("INFO", format!("已打开窗口: {label}"));
             }

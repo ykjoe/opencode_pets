@@ -7,12 +7,98 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <!-- 悬浮宠物：窗口透明无边框，只显示宠物本体 -->
+    <!-- 悬浮宠物：窗口透明无边框，只显示宠物本体（“大肥鱼”蓝鲸形象，内联 SVG，离线可用） -->
     <div id="pet" class="pet behavior-disconnected" title="">
       <div class="pet-aura"></div>
       <div class="pet-shadow"></div>
+
+      <div class="whale" aria-hidden="true">
+        <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="whaleBodyGradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#7b96ff" />
+              <stop offset="0.55" stop-color="#4d6bfe" />
+              <stop offset="1" stop-color="#3550e8" />
+            </linearGradient>
+            <linearGradient id="whaleFinGradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#4d6bfe" />
+              <stop offset="1" stop-color="#2c44d6" />
+            </linearGradient>
+          </defs>
+
+          <!-- 喷水 -->
+          <g class="whale-spout">
+            <path d="M40 26 C38 16 32 11 26 13" fill="none" stroke="#7dd3fc" stroke-width="3" stroke-linecap="round" />
+            <path d="M42 26 C44 13 53 8 60 11" fill="none" stroke="#7dd3fc" stroke-width="3" stroke-linecap="round" />
+            <circle cx="23" cy="10" r="2.6" fill="#7dd3fc" />
+            <circle cx="62" cy="8" r="2.6" fill="#7dd3fc" />
+            <circle cx="42" cy="7" r="2" fill="#a5e3ff" />
+          </g>
+
+          <!-- 尾巴与背鳍（在身体后方） -->
+          <path class="whale-tail" d="M103 64 C119 60 128 43 119 31 C115 44 105 49 95 49 Z" fill="url(#whaleFinGradient)" />
+          <path class="whale-topfin" d="M56 31 C58 15 71 8 80 14 C74 20 72 27 72 33 Z" fill="url(#whaleFinGradient)" />
+
+          <!-- 身体 -->
+          <path
+            class="whale-body"
+            d="M64 26 C98 26 114 46 114 70 C114 96 94 110 64 110 C34 110 14 96 14 70 C14 46 30 26 64 26 Z"
+            fill="url(#whaleBodyGradient)"
+          />
+
+          <!-- 肚皮 -->
+          <path
+            class="whale-belly"
+            d="M21 82 C33 104 95 104 107 82 C97 99 82 106 64 106 C46 106 31 99 21 82 Z"
+            fill="#e8f0ff"
+            opacity="0.95"
+          />
+
+          <!-- 两侧鱼鳍 -->
+          <ellipse class="whale-fin fin-l" cx="16" cy="78" rx="8.5" ry="14" transform="rotate(-26 16 78)" fill="url(#whaleFinGradient)" />
+          <ellipse class="whale-fin fin-r" cx="112" cy="78" rx="8.5" ry="14" transform="rotate(26 112 78)" fill="url(#whaleFinGradient)" />
+
+          <!-- 腮红 -->
+          <ellipse cx="31" cy="85" rx="6.5" ry="3.6" fill="#ff9bb3" opacity="0.62" />
+          <ellipse cx="97" cy="85" rx="6.5" ry="3.6" fill="#ff9bb3" opacity="0.62" />
+
+          <!-- 眼睛：不同状态切换不同形态 -->
+          <g class="eyes eyes-normal">
+            <circle cx="46" cy="68" r="11" fill="#ffffff" />
+            <circle cx="82" cy="68" r="11" fill="#ffffff" />
+            <circle class="pupil pupil-l" cx="48" cy="69" r="5.2" fill="#0f172a" />
+            <circle class="pupil pupil-r" cx="84" cy="69" r="5.2" fill="#0f172a" />
+            <circle cx="46" cy="66" r="1.9" fill="#ffffff" />
+            <circle cx="82" cy="66" r="1.9" fill="#ffffff" />
+          </g>
+
+          <g class="eyes eyes-sleepy" fill="none" stroke="#0f172a" stroke-width="3.4" stroke-linecap="round">
+            <path d="M37 67 Q46 74 55 67" />
+            <path d="M73 67 Q82 74 91 67" />
+          </g>
+
+          <g class="eyes eyes-sad" fill="none" stroke="#0f172a" stroke-width="3.4" stroke-linecap="round">
+            <path d="M37 65 L55 69" />
+            <path d="M91 65 L73 69" />
+            <circle cx="47" cy="73" r="2.6" fill="#0f172a" stroke="none" />
+            <circle cx="81" cy="73" r="2.6" fill="#0f172a" stroke="none" />
+          </g>
+
+          <g class="eyes eyes-x" fill="none" stroke="#0f172a" stroke-width="3.4" stroke-linecap="round">
+            <path d="M39 61 L53 75 M53 61 L39 75" />
+            <path d="M75 61 L89 75 M89 61 L75 75" />
+          </g>
+
+          <!-- 嘴巴 -->
+          <path class="mouth mouth-smile" d="M56 87 Q64 94 72 87" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" />
+          <path class="mouth mouth-sleepy" d="M59 88 Q64 91 69 88" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" />
+          <path class="mouth mouth-sad" d="M56 93 Q64 86 72 93" fill="none" stroke="#0f172a" stroke-width="3" stroke-linecap="round" />
+          <ellipse class="mouth mouth-o" cx="64" cy="89" rx="3.4" ry="4.4" fill="#0f172a" />
+        </svg>
+      </div>
+
+      <div id="pet-badge" class="pet-badge"></div>
       <div id="pet-zzz" class="pet-zzz">z Z</div>
-      <div id="pet-face" class="pet-face">😴</div>
     </div>
 
     <!-- 临时提示气泡（默认隐藏） -->

@@ -17,10 +17,14 @@
     "servers": [
       { "id": "srv-...", "name": "Local", "url": "", "password": "" }
     ],
-    "active_server_id": null
+    "active_server_id": null,
+    "always_on_top": true,
+    "theme": "system"
   }
   ```
-- `active_server_id = null` (or referencing a deleted server) means auto-discovery mode.
+- `active_server_id = null` (or referencing a deleted server) means the auto-discovered local OpenCode is selected.
+- `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save.
+- `theme` is `system | light | dark` (default `system`); applied via CSS `data-theme` on menu/settings/logs pages and `window.set_theme` for native decorations.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
 - `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`.
 
@@ -42,15 +46,17 @@
 
 ## Pet Behavior Mapping
 
-| Behavior | Condition from `MonitorState` | Face | Motion |
-|----------|------------------------------|------|--------|
-| `disconnected` | command failed / `connected == false` | 😢 | grey droop/sway |
-| `error` | any conversation `status == "error"` | 😰 | red shake + pulsing aura |
-| `busy` | `active_conversations >= 3` | 😵‍💫 | fast wobble + aura pulse |
-| `tool` | any conversation `status == "tool_calling"` | 🛠️ | tilting |
-| `waiting` | any conversation `status == "waiting_input"` | 🥺 | hopping + aura pulse |
-| `working` | `active_conversations >= 1` | 😺 | bounce + green aura |
-| `idle` | otherwise | 😴 | slow float + `z Z` |
+The pet is an inline-SVG fat blue whale (“大肥鱼”, self-contained, offline). The state machine stays mutually exclusive: exactly one `behavior-*` class is applied, switching SVG eyes/mouth, badge, aura and animation.
+
+| Behavior | Condition from `MonitorState` | SVG expression / badge | Motion |
+|----------|------------------------------|------------------------|--------|
+| `disconnected` | command failed / `connected == false` | sad eyes + sad mouth, grey | grey droop/sway |
+| `error` | any conversation `status == "error"` | X eyes + sad mouth, 💢 | red shake + pulsing aura |
+| `busy` | `active_conversations >= 3` | spinning pupils + open mouth, 💫 | fast wobble + aura pulse |
+| `tool` | any conversation `status == "tool_calling"` | normal eyes + smile, rotating 🔧 | tilting |
+| `waiting` | any conversation `status == "waiting_input"` | normal eyes + open mouth, ❓ | hopping + aura pulse |
+| `working` | `active_conversations >= 1` | normal eyes + smile, ✨, spraying spout, waving fin | bounce + green aura |
+| `idle` | otherwise | closed sleepy eyes + small mouth | slow float + `z Z` |
 
 Hover tooltip shows behavior text, active/total counts, and server URL. Notices (temporary bubble) are used for menu action failures.
 
@@ -64,7 +70,8 @@ Monitoring (all take optional `serverId`; `null` = auto-discovery):
 
 Config:
 - `monitor_get_config`: returns `AppConfig`.
-- `monitor_save_config`: normalizes + saves; emits `config-changed` to all windows.
+- `monitor_save_config`: normalizes + saves; applies always-on-top and native theme to windows; emits `config-changed` to all windows.
+- `monitor_probe_server(server_id?)`: returns `ServerProbe { server_url, server_version, connected, error }`; never errors on connection failure so the settings table can show status.
 
 Pet/window:
 - `pet_show_context_menu`: positions and focuses the `menu` window at the cursor.
@@ -99,6 +106,19 @@ Logging:
 - 5-second polling fallback; SSE events filtered by `server_id` and trigger immediate refresh for relevant types.
 - `config-changed` -> reload active server ID, refresh, resubscribe SSE.
 - No inline scripts; static module scripts only so CSP `default-src 'self'` holds.
+
+## Settings Window Layout
+
+- Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
+- Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
+- Save persists all fields; settings re-renders from normalized backend response and re-probes local discovery.
+
+## Theme
+
+- `theme.js` resolves `system` via `matchMedia('(prefers-color-scheme: light)')` and sets `<html data-theme="light|dark">`; listens for system changes.
+- `panel.css` and `menu.css` define CSS variables for dark (default) and light (`:root[data-theme='light']`).
+- Menu refreshes theme on every `menu-shown`; logs refresh on `config-changed`; settings previews immediately on select.
+- The pet window stays transparent; its background comes from the desktop.
 
 ## Future Extension: Multiple Pets in One Floating Window
 

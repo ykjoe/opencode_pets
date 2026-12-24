@@ -28,7 +28,8 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 - Run `cargo fmt --all` before commit; run `cargo clippy --all-targets -- -D warnings` before build.
 - Tauri command names use `monitor_` or `pet_` prefix (`monitor_init`, `pet_open_settings`).
 - Frontend styles self-contained, no external CDN (offline-first); no inline scripts (CSP `default-src 'self'`).
-- Pet animations: CSS / SVG preferred, avoid heavy animation libraries.
+- Pet animations: CSS / SVG preferred, avoid heavy animation libraries and any network-hosted images (offline-first).
+- Pet behavior must stay a mutually exclusive big-state machine (`behavior-*` classes derived by `behaviorForState`); do not split into overlapping state flags.
 - Commit messages: `<type>: <description>` in Chinese, e.g. `feat(monitor): add server discovery module`.
 
 ## OpenCode Server Interaction

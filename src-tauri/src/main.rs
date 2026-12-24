@@ -10,6 +10,8 @@ fn main() {
 
     let result = tauri::Builder::default()
         .setup(|app| {
+            let cfg = config::load_config();
+            commands::apply_window_settings(app.handle(), &cfg);
             if let Err(e) = menu::setup_tray(app.handle()) {
                 logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
             }
@@ -26,6 +28,7 @@ fn main() {
             commands::monitor_unsubscribe_events,
             commands::monitor_get_config,
             commands::monitor_save_config,
+            commands::monitor_probe_server,
             commands::monitor_log,
             commands::monitor_get_logs,
             commands::monitor_get_log_path,

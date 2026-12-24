@@ -1,6 +1,7 @@
 // 右键菜单窗口逻辑：点击条目执行动作，失焦 / Esc / 点击外部时隐藏
 
 import { getTauriAPI } from './tauri.js';
+import { loadTheme } from './theme.js';
 
 const { invoke, listen } = getTauriAPI();
 
@@ -14,10 +15,15 @@ function hideMenu() {
   Promise.resolve(invoke('pet_hide_menu')).catch(() => {});
 }
 
+loadTheme(invoke);
+
 if (listen) {
   listen('menu-shown', () => {
     shownAt = performance.now();
+    // 每次弹出前刷新主题，确保设置修改后立即生效
+    loadTheme(invoke);
   }).catch(() => {});
+  listen('config-changed', () => loadTheme(invoke)).catch(() => {});
 }
 
 menuEl.addEventListener('click', (e) => {

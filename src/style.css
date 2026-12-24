@@ -22,13 +22,13 @@ body {
   position: relative;
 }
 
-/* ---------- 宠物本体 ---------- */
+/* ---------- 宠物本体（大肥鱼/蓝鲸，内联 SVG） ---------- */
 
 .pet {
   --mood-color: #94a3b8;
   position: relative;
-  width: 104px;
-  height: 104px;
+  width: 112px;
+  height: 112px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -57,7 +57,7 @@ body {
 
 .pet-shadow {
   position: absolute;
-  bottom: 4px;
+  bottom: 2px;
   left: 50%;
   width: 64px;
   height: 12px;
@@ -68,26 +68,67 @@ body {
   pointer-events: none;
 }
 
-.pet-face {
+.whale {
   position: relative;
   z-index: 1;
-  font-size: 64px;
-  line-height: 1;
+  width: 106px;
+  height: 106px;
   filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.25));
   will-change: transform;
   pointer-events: none;
 }
 
+.whale svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.whale-spout,
+.whale-fin,
+.pupil {
+  transform-box: fill-box;
+}
+
+.whale-spout {
+  transform-origin: 50% 100%;
+  opacity: 0.4;
+  transition: opacity 0.3s ease;
+}
+
+/* 默认隐藏所有眼睛/嘴巴变体，由状态类切换显示 */
+.pet .eyes,
+.pet .mouth {
+  display: none;
+}
+
 .pet-zzz {
   position: absolute;
-  top: 4px;
-  right: 10px;
+  top: 2px;
+  right: 6px;
   z-index: 2;
   font-size: 14px;
   font-weight: 700;
-  color: #94a3b8;
+  color: #64748b;
   opacity: 0;
   pointer-events: none;
+}
+
+.pet-badge {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  z-index: 2;
+  font-size: 20px;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.25));
+}
+
+.pet-badge.show {
+  opacity: 1;
 }
 
 /* 临时提示气泡 */
@@ -116,28 +157,46 @@ body {
   transform: translate(-50%, 0);
 }
 
-/* ---------- 不同工作状态下的行为 ---------- */
+/* ---------- 状态机（互斥大状态）下的行为 ---------- */
 
-/* 空闲：缓慢漂浮、打瞌睡 */
+/* 空闲：缓慢漂浮、闭眼打瞌睡 */
 .pet.behavior-idle {
   --mood-color: #94a3b8;
 }
-.pet.behavior-idle .pet-face {
+.pet.behavior-idle .eyes-sleepy,
+.pet.behavior-idle .mouth-sleepy {
+  display: block;
+}
+.pet.behavior-idle .whale {
   animation: idle-float 4s ease-in-out infinite;
 }
 .pet.behavior-idle .pet-zzz {
   animation: zzz-float 3s ease-in-out infinite;
 }
 
-/* 工作中：开心弹跳 */
+/* 工作中：开心弹跳、摆鳍、喷水 */
 .pet.behavior-working {
   --mood-color: #22c55e;
 }
 .pet.behavior-working .pet-aura {
   opacity: 0.5;
 }
-.pet.behavior-working .pet-face {
+.pet.behavior-working .eyes-normal {
+  display: block;
+}
+.pet.behavior-working .mouth-smile {
+  display: block;
+}
+.pet.behavior-working .whale {
   animation: working-bounce 0.9s ease-in-out infinite;
+}
+.pet.behavior-working .whale-spout {
+  opacity: 1;
+  animation: spout-squirt 0.9s ease-in-out infinite;
+}
+.pet.behavior-working .fin-r {
+  transform-origin: center;
+  animation: fin-wave 0.6s ease-in-out infinite alternate;
 }
 
 /* 忙碌（多对话并行）：快速摇晃、头晕 */
@@ -148,22 +207,40 @@ body {
   opacity: 0.6;
   animation: aura-pulse 0.6s ease-in-out infinite;
 }
-.pet.behavior-busy .pet-face {
+.pet.behavior-busy .eyes-normal {
+  display: block;
+}
+.pet.behavior-busy .mouth-o {
+  display: block;
+}
+.pet.behavior-busy .whale {
   animation: busy-wobble 0.5s ease-in-out infinite;
 }
+.pet.behavior-busy .pupil {
+  animation: dizzy-pupil 0.7s linear infinite;
+}
 
-/* 工具调用中：左右敲打 */
+/* 工具调用中：左右倾斜敲打 */
 .pet.behavior-tool {
   --mood-color: #3b82f6;
 }
 .pet.behavior-tool .pet-aura {
   opacity: 0.55;
 }
-.pet.behavior-tool .pet-face {
+.pet.behavior-tool .eyes-normal {
+  display: block;
+}
+.pet.behavior-tool .mouth-smile {
+  display: block;
+}
+.pet.behavior-tool .whale {
   animation: tool-tilt 0.45s ease-in-out infinite alternate;
 }
+.pet.behavior-tool .pet-badge.show {
+  animation: badge-spin 1.6s linear infinite;
+}
 
-/* 等待输入：轻轻呼吸、期待 */
+/* 等待输入：期待地跳、大眼睛 */
 .pet.behavior-waiting {
   --mood-color: #a855f7;
 }
@@ -171,11 +248,20 @@ body {
   opacity: 0.55;
   animation: aura-pulse 1.4s ease-in-out infinite;
 }
-.pet.behavior-waiting .pet-face {
+.pet.behavior-waiting .eyes-normal {
+  display: block;
+}
+.pet.behavior-waiting .mouth-o {
+  display: block;
+}
+.pet.behavior-waiting .whale {
   animation: waiting-hop 1.4s ease-in-out infinite;
 }
+.pet.behavior-waiting .pet-badge.show {
+  animation: badge-bob 0.9s ease-in-out infinite;
+}
 
-/* 出错：发抖、红色警示 */
+/* 出错：发抖、X 眼、红色警示 */
 .pet.behavior-error {
   --mood-color: #ef4444;
 }
@@ -183,16 +269,31 @@ body {
   opacity: 0.75;
   animation: aura-pulse 0.8s ease-in-out infinite;
 }
-.pet.behavior-error .pet-face {
+.pet.behavior-error .eyes-x {
+  display: block;
+}
+.pet.behavior-error .mouth-sad {
+  display: block;
+}
+.pet.behavior-error .whale {
   animation: error-shake 0.35s ease-in-out infinite;
+}
+.pet.behavior-error .pet-badge.show {
+  animation: badge-pop 0.6s ease-in-out infinite;
 }
 
 /* 未连接：垂头丧气、灰暗 */
 .pet.behavior-disconnected {
   --mood-color: #64748b;
 }
-.pet.behavior-disconnected .pet-face {
-  filter: grayscale(0.8) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.2));
+.pet.behavior-disconnected .eyes-sad {
+  display: block;
+}
+.pet.behavior-disconnected .mouth-sad {
+  display: block;
+}
+.pet.behavior-disconnected .whale {
+  filter: grayscale(0.85) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.2));
   opacity: 0.85;
   animation: disconnected-sway 3.2s ease-in-out infinite;
 }
@@ -200,10 +301,10 @@ body {
 @keyframes idle-float {
   0%,
   100% {
-    transform: translateY(0) rotate(-1deg) scale(1);
+    transform: translateY(0) rotate(-1.5deg) scale(1);
   }
   50% {
-    transform: translateY(-4px) rotate(1deg) scale(1.02);
+    transform: translateY(-4px) rotate(1.5deg) scale(1.02);
   }
 }
 
@@ -227,7 +328,7 @@ body {
     transform: translateY(0) scale(1, 1);
   }
   30% {
-    transform: translateY(-8px) scale(0.98, 1.04);
+    transform: translateY(-7px) scale(0.98, 1.04);
   }
   55% {
     transform: translateY(0) scale(1.05, 0.94);
@@ -237,22 +338,59 @@ body {
   }
 }
 
+@keyframes fin-wave {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+
+@keyframes spout-squirt {
+  0%,
+  100% {
+    transform: scale(0.9) translateY(1px);
+  }
+  50% {
+    transform: scale(1.08) translateY(-2px);
+  }
+}
+
 @keyframes busy-wobble {
   0%,
   100% {
-    transform: rotate(-9deg) translateX(-2px) scale(1.03);
+    transform: rotate(-8deg) translateX(-2px) scale(1.03);
   }
   50% {
-    transform: rotate(9deg) translateX(2px) scale(1.03);
+    transform: rotate(8deg) translateX(2px) scale(1.03);
+  }
+}
+
+@keyframes dizzy-pupil {
+  0% {
+    transform: translate(0, -2.5px);
+  }
+  25% {
+    transform: translate(2.5px, 0);
+  }
+  50% {
+    transform: translate(0, 2.5px);
+  }
+  75% {
+    transform: translate(-2.5px, 0);
+  }
+  100% {
+    transform: translate(0, -2.5px);
   }
 }
 
 @keyframes tool-tilt {
   0% {
-    transform: rotate(-12deg) translateY(0);
+    transform: rotate(-10deg) translateY(0);
   }
   100% {
-    transform: rotate(8deg) translateY(-3px);
+    transform: rotate(7deg) translateY(-3px);
   }
 }
 
@@ -298,5 +436,34 @@ body {
   50% {
     transform: scale(1.08);
     opacity: 0.75;
+  }
+}
+
+@keyframes badge-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes badge-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes badge-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.25);
   }
 }
