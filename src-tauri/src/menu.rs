@@ -1,9 +1,9 @@
 //! 右键菜单与系统托盘模块。
 //!
 //! 悬浮宠物窗口没有标题栏与常规界面，所有操作通过右键菜单触发：
-//! 设置、查看日志、刷新状态、打开 OpenCode、隐藏宠物、退出。
+//! 打开 OpenCode、查看日志、刷新状态、设置、隐藏宠物、退出。
 //! 隐藏后通过系统托盘图标重新显示宠物或退出应用；托盘图标的右键菜单与宠物右键菜单
-//! 提供完全相同的条目与动作（设置… / 查看日志 / 刷新状态 / 打开 OpenCode / 隐藏宠物 / 退出）。
+//! 提供完全相同的条目与动作（打开 OpenCode / 查看日志 / 刷新状态 / 设置… / 隐藏宠物 / 退出）。
 //!
 //! 宠物右键菜单使用独立的透明无边框小窗口（`menu`，`menu.html`）在点击位置弹出，
 //! 而不使用原生弹出菜单：原生菜单在 GTK 下松开右键即被关闭且定位受缩放影响，
@@ -177,11 +177,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &settings,
+            &open_opencode,
             &logs,
             &refresh,
             &PredefinedMenuItem::separator(app)?,
-            &open_opencode,
+            &settings,
             &PredefinedMenuItem::separator(app)?,
             &hide,
             &quit,
