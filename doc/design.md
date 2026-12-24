@@ -2,7 +2,10 @@
 
 ## Connection Channel
 
-- Discovery: `opencode service status` stdout URL (dynamic port, never hardcoded).
+- Discovery (dynamic port, never hardcoded):
+  1. Read `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) field `url`.
+  2. Fallback: parse stdout of `opencode service status`.
+  - Both failing returns a combined `Discovery` error listing both causes.
 - Auth: HTTP Basic Auth, username `opencode`, password from `~/.config/opencode/service.json`.
 - Polling endpoints: `GET /api/info`, `GET /api/session`, `GET /api/session/active`.
 - Realtime endpoint: `GET /api/event` (SSE). Lines prefixed with `data: ` carry a `ServerEvent` JSON object `{id, type, data}`; `: heartbeat` comments are ignored.

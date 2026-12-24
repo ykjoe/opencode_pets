@@ -81,7 +81,7 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 **Responsibility:** Discovers, authenticates to, polls, and subscribes to real-time events from an already-running OpenCode background server. Exposes conversation list and monitor state to the Tauri backend via Rust function calls. This crate is a **client terminal**, not a server or manager — it never starts, stops, restarts, or proxies the OpenCode process.
 
 **Sub-modules:**
-- `discovery.rs` — Executes `opencode service status`, parses the server URL from stdout (e.g. `http://127.0.0.1:49374`). Port is dynamic; never hardcode.
+- `discovery.rs` — Automatically finds the server URL without any hardcoded port. First reads OpenCode's runtime state file `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), which OpenCode writes with `url`, `pid`, `version` fields. If that file is missing or invalid, falls back to executing `opencode service status` and parsing the URL from stdout (e.g. `http://127.0.0.1:49374`).
 - `auth.rs` — Reads the `"password"` field from `~/.config/opencode/service.json`. Requests use HTTP Basic Auth with username `opencode` and that password.
 - `client.rs` — `reqwest` blocking client that fetches conversation list/active state over HTTP and consumes the `GET /api/event` Server-Sent Events stream for real-time `ServerEvent` delivery.
 - `model.rs` — Defines `Conversation`, `ConversationStatus`, `MonitorState` data structures. Detailed schema is in `doc/design.md`.
@@ -134,7 +134,12 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 
 ### 4.1 Service Discovery
 
-Execute `opencode service status` as a subprocess. Parse the server URL from stdout (e.g. `http://127.0.0.1:49374`). The port is dynamically assigned by OpenCode and must not be hardcoded in any source file.
+OpenCode provides two local discovery mechanisms, both used by `discovery.rs`:
+
+1. **Runtime state file (primary)** — `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), written by the `opencode serve --service` process, contains the live `url`, `pid`, `version`, and `id`. Reading it requires no subprocess and follows the dynamic port immediately.
+2. **CLI status command (fallback)** — `opencode service status` prints the server URL to stdout (e.g. `http://127.0.0.1:49374`).
+
+The port is dynamically assigned by OpenCode and must not be hardcoded in any source file.
 
 ### 4.2 Authentication
 
