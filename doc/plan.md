@@ -4,10 +4,11 @@
 
 - `opencode_monitor` crate: runtime-state-file + CLI discovery, Basic auth, HTTP polling, SSE subscription, integration test against local server.
 - Tauri backend commands, SSE forwarding event with generation-based resubscription, config module, logging module.
-- Floating pet window: frameless, transparent, always-on-top, skip-taskbar; pet-only UI using the bundled “大肥鱼” DeepSeek 娘 character art with behavior animations for idle/working/busy/tool/waiting/error/disconnected; drag support.
+- Floating pet window: frameless, transparent, always-on-top, skip-taskbar; pet-only UI with a fixed mutually exclusive state machine (idle/working/busy/tool/waiting/error/disconnected); built-in DeepSeek 娘 skin using dsh-pet transparent WebM animations per state (GIF animation fallback when WebM is unsupported); drag support.
 - `打开 OpenCode`: launches OpenCode Desktop first, falls back to opening a terminal running OpenCode CLI; settings fields for both paths with auto-guessing; error only when both fail.
 - Right-click context menu window at the exact click point (设置, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出) and system tray with an identical right-click menu (left click restores the pet); pet window has no taskbar entry while settings/logs keep theirs; periodic topmost watchdog keeps the pet above other windows when 窗口置顶 is enabled.
 - Settings window: server table with probed auto-discovered local OpenCode row + configurable servers (URL/password overrides, active selection, add/delete/save), OpenCode Desktop/CLI launch path fields, always-on-top toggle, theme select (system/light/dark).
+- 宠物形象 tab: skin cards with built-in DeepSeek skin (no edit button) and custom skins (right-side 编辑 button); editor modal uploads one image per fixed state, saves custom skins to `skins.json` as data URLs, supports deletion, and applies the selected `pet_skin_id` after saving settings.
 - Logs window: live log viewer.
 - Runtime diagnostics: in-memory + file logging with frontend log forwarding.
 - Multi-server plumbing (optional `serverId` on monitor commands, `server_id` in SSE payload) prepared for future multi-pet display.

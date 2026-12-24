@@ -73,6 +73,13 @@ pub struct AppConfig {
     /// OpenCode CLI 可执行文件路径（可填命令名或完整路径）；留空时自动查找。
     #[serde(default)]
     pub opencode_cli_path: String,
+    /// 当前宠物形象 ID：`deepseek` 为内置形象，其余为用户自定义形象。
+    #[serde(default = "default_skin_id")]
+    pub pet_skin_id: String,
+}
+
+fn default_skin_id() -> String {
+    crate::skins::BUILTIN_SKIN_ID.to_string()
 }
 
 impl Default for AppConfig {
@@ -84,6 +91,7 @@ impl Default for AppConfig {
             theme: ThemePreference::System,
             opencode_desktop_path: String::new(),
             opencode_cli_path: String::new(),
+            pet_skin_id: default_skin_id(),
         }
     }
 }
@@ -175,6 +183,10 @@ pub fn normalize_config(mut config: AppConfig) -> Result<AppConfig, String> {
 
     config.opencode_desktop_path = config.opencode_desktop_path.trim().to_string();
     config.opencode_cli_path = config.opencode_cli_path.trim().to_string();
+    config.pet_skin_id = config.pet_skin_id.trim().to_string();
+    if config.pet_skin_id.is_empty() {
+        config.pet_skin_id = default_skin_id();
+    }
     config.servers = servers;
     Ok(config)
 }

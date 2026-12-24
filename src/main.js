@@ -2,12 +2,15 @@
 // 窗口透明无边框，常驻显示的只有宠物本体；右键弹出原生菜单。
 
 import { getTauriAPI } from './tauri.js';
+import { BUILTIN_SKIN, BUILTIN_SKIN_ID, skinImageForState } from './skins.js';
 
 const { invoke, listen } = getTauriAPI();
 
 const petEl = document.getElementById('pet');
 const petBadgeEl = document.getElementById('pet-badge');
 const petBubbleEl = document.getElementById('pet-bubble');
+const petVideoEl = document.getElementById('pet-video');
+const petImageEl = document.getElementById('pet-image');
 
 // 轮询间隔（毫秒），作为 SSE 的降级方案
 const POLL_INTERVAL_MS = 5000;
@@ -20,6 +23,9 @@ let sseConnected = false;
 let lastError = null;
 let activeServerId = null;
 let currentState = null;
+let currentBehavior = 'disconnected';
+let activeSkin = BUILTIN_SKIN;
+let videoFailed = false;
 
 // 互斥大状态：立绘动画、光晕颜色与状态徽章由 style.css 中对应的 behavior-* 类切换
 const BEHAVIORS = {
@@ -78,8 +84,80 @@ function behaviorForState(state) {
   return 'idle';
 }
 
+// 按固定状态机为当前形象切换素材：内置形象播放对应状态的动画，
+// 自定义形象显示对应状态的图片（缺失时回退到空闲或任意已上传图片）。
+function updateSkinMedia(behavior) {
+  const state = BEHAVIORS[behavior] ? behavior : 'idle';
+  if (activeSkin?.builtin) {
+    if (videoFailed) {
+      const fallbackGifs = activeSkin.fallbackGifs || BUILTIN_SKIN.fallbackGifs;
+      const src =
+        fallbackGifs[state] || fallbackGifs.idle || './assets/deepseek.webp';
+      petVideoEl.hidden = true;
+      petImageEl.hidden = false;
+      if (petImageEl.getAttribute('src') !== src) {
+        petImageEl.src = src;
+      }
+      return;
+    }
+    const assets = activeSkin.assets || BUILTIN_SKIN.assets;
+    const src = assets[state] || assets.idle;
+    petImageEl.hidden = true;
+    petVideoEl.hidden = false;
+    if (petVideoEl.getAttribute('src') !== src) {
+      petVideoEl.src = src;
+      petVideoEl.load();
+    }
+    const playing = petVideoEl.play();
+    if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+    return;
+  }
+
+  petVideoEl.pause();
+  petVideoEl.hidden = true;
+  petImageEl.hidden = false;
+  const src = skinImageForState(activeSkin, state) || './assets/deepseek.webp';
+  if (petImageEl.getAttribute('src') !== src) {
+    petImageEl.src = src;
+  }
+}
+
+async function loadPetSkin() {
+  try {
+    const [cfg, customSkins] = await Promise.all([
+      safeInvoke('monitor_get_config'),
+      safeInvoke('pet_get_custom_skins'),
+    ]);
+    const skinId = cfg?.pet_skin_id || BUILTIN_SKIN_ID;
+    let nextSkin = BUILTIN_SKIN;
+    if (skinId !== BUILTIN_SKIN_ID && Array.isArray(customSkins)) {
+      const custom = customSkins.find((skin) => skin && skin.id === skinId);
+      if (custom && custom.images) {
+        nextSkin = {
+          ...custom,
+          builtin: false,
+          description: '自定义形象',
+        };
+      }
+    }
+    activeSkin = nextSkin;
+    videoFailed = false;
+    petEl.classList.toggle('skin-builtin', Boolean(activeSkin.builtin));
+    petEl.classList.toggle('skin-custom', !activeSkin.builtin);
+    updateSkinMedia(currentBehavior);
+    uiLog('INFO', `已加载宠物形象: ${activeSkin.name || activeSkin.id}`);
+  } catch (e) {
+    console.error('[OpenCode Pets] 加载宠物形象失败:', e);
+    activeSkin = BUILTIN_SKIN;
+    petEl.classList.add('skin-builtin');
+    petEl.classList.remove('skin-custom');
+    updateSkinMedia(currentBehavior);
+  }
+}
+
 function applyBehavior(behavior, state) {
   const info = BEHAVIORS[behavior] || BEHAVIORS.idle;
+  currentBehavior = BEHAVIORS[behavior] ? behavior : 'idle';
 
   petEl.classList.remove(
     'behavior-idle',
@@ -91,6 +169,7 @@ function applyBehavior(behavior, state) {
     'behavior-disconnected',
   );
   petEl.classList.add(`behavior-${behavior}`);
+  updateSkinMedia(currentBehavior);
   petBadgeEl.textContent = info.badge || '';
   petBadgeEl.className = info.badge ? 'pet-badge show' : 'pet-badge';
 
@@ -198,9 +277,10 @@ async function subscribeSSE() {
   }
 }
 
-// 设置保存后：重新读取当前服务器、刷新状态、重新订阅 SSE
+// 设置保存后：重新读取当前服务器与宠物形象、刷新状态、重新订阅 SSE
 async function handleConfigChanged() {
   await loadActiveServerId();
+  await loadPetSkin();
   await refresh();
   await subscribeSSE();
 }
@@ -257,12 +337,26 @@ async function init() {
     await listen('config-changed', () => {
       handleConfigChanged();
     });
+    await listen('skins-changed', () => {
+      loadPetSkin();
+    });
   } catch (e) {
     console.error('[OpenCode Pets] listen 注册失败:', e);
     uiLog('ERROR', `listen 注册失败: ${e}`);
   }
 
+  if (petVideoEl) {
+    petVideoEl.addEventListener('error', () => {
+      if (!activeSkin?.builtin || videoFailed) return;
+      // 当前运行环境不支持透明 WebM 时退回 GIF 动画，避免宠物消失
+      videoFailed = true;
+      updateSkinMedia(currentBehavior);
+      uiLog('WARN', '内置形象 WebM 动画无法播放，已切换到 GIF 动画回退');
+    });
+  }
+
   await loadActiveServerId();
+  await loadPetSkin();
   await refresh();
   await subscribeSSE();
   startPoll();

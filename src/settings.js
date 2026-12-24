@@ -1,7 +1,13 @@
-// 设置窗口逻辑：OpenCode 服务器列表（含自动发现的本地服务器）+ 打开 OpenCode 路径 + 窗口置顶 + 主题
+// 设置窗口逻辑：OpenCode 服务器列表（含自动发现的本地服务器）+ 打开 OpenCode 路径 + 窗口置顶 + 主题 + 宠物形象
 
 import { getTauriAPI } from './tauri.js';
 import { applyTheme } from './theme.js';
+import {
+  BUILTIN_SKIN,
+  BUILTIN_SKIN_ID,
+  SKIN_STATES,
+  customSkinPreview,
+} from './skins.js';
 
 const { invoke } = getTauriAPI();
 
@@ -15,6 +21,22 @@ const themeEl = document.getElementById('opt-theme');
 const desktopPathEl = document.getElementById('opt-desktop-path');
 const cliPathEl = document.getElementById('opt-cli-path');
 
+const tabButtons = document.querySelectorAll('.tab-btn');
+const tabGeneralEl = document.getElementById('tab-general');
+const tabAppearanceEl = document.getElementById('tab-appearance');
+const skinListEl = document.getElementById('skin-list');
+const addSkinBtn = document.getElementById('btn-add-skin');
+
+const skinEditorEl = document.getElementById('skin-editor');
+const skinEditorTitleEl = document.getElementById('skin-editor-title');
+const skinNameInputEl = document.getElementById('skin-name-input');
+const skinStateGridEl = document.getElementById('skin-state-grid');
+const skinEditorStatusEl = document.getElementById('skin-editor-status');
+const skinEditorSaveBtn = document.getElementById('skin-editor-save');
+const skinEditorCancelBtn = document.getElementById('skin-editor-cancel');
+const skinEditorCloseBtn = document.getElementById('skin-editor-close');
+const skinEditorDeleteBtn = document.getElementById('skin-editor-delete');
+
 const AUTO_VALUE = '__auto__';
 
 // 本地编辑状态
@@ -25,15 +47,28 @@ let state = {
   theme: 'system',
   opencode_desktop_path: '',
   opencode_cli_path: '',
+  pet_skin_id: BUILTIN_SKIN_ID,
 };
+
+// 用户自定义形象列表（来自后端 skins.json）
+let customSkins = [];
 
 // 自动发现的本地 OpenCode 探测结果
 let autoProbe = null;
 let probing = false;
 
+// 自定义形象编辑界面状态
+let editorSkinId = null;
+let editorImages = {};
+
 function setStatus(message, kind) {
   statusEl.textContent = message || '';
   statusEl.className = 'status-text' + (kind ? ` ${kind}` : '');
+}
+
+function setEditorStatus(message, kind) {
+  skinEditorStatusEl.textContent = message || '';
+  skinEditorStatusEl.className = 'status-text' + (kind ? ` ${kind}` : '');
 }
 
 function escapeHtml(value) {
@@ -132,6 +167,196 @@ function render() {
   listEl.innerHTML = parts.join('');
 }
 
+// ---------- 宠物形象 ----------
+
+function uploadedCount(skin) {
+  if (!skin || !skin.images) return 0;
+  return SKIN_STATES.filter(({ id }) => Boolean(skin.images[id])).length;
+}
+
+function renderSkins() {
+  if (
+    state.pet_skin_id !== BUILTIN_SKIN_ID &&
+    !customSkins.some((skin) => skin.id === state.pet_skin_id)
+  ) {
+    state.pet_skin_id = BUILTIN_SKIN_ID;
+  }
+  const activeId = state.pet_skin_id || BUILTIN_SKIN_ID;
+  const skins = [
+    BUILTIN_SKIN,
+    ...customSkins.map((skin) => ({
+      ...skin,
+      builtin: false,
+      description: '自定义形象，使用你上传的图片',
+    })),
+  ];
+
+  skinListEl.innerHTML = skins
+    .map((skin) => {
+      const selected = skin.id === activeId;
+      const previewSrc = skin.builtin ? skin.preview : customSkinPreview(skin);
+      const tag = skin.builtin ? '内置' : '自定义';
+      const meta = skin.builtin
+        ? '固定状态机 · 7 个状态动画'
+        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个状态`;
+      const actions = skin.builtin
+        ? ''
+        : `<div class="skin-actions">
+             <button class="btn small" type="button" data-skin-action="edit" data-skin-id="${escapeHtml(skin.id)}">编辑</button>
+           </div>`;
+      return `
+        <div class="skin-card${selected ? ' selected' : ''}" data-skin-id="${escapeHtml(skin.id)}">
+          <input
+            type="radio"
+            name="active-skin"
+            value="${escapeHtml(skin.id)}"
+            ${selected ? 'checked' : ''}
+            aria-label="使用形象 ${escapeHtml(skin.name)}"
+          />
+          <div class="skin-preview">
+            <img class="skin-preview-img" src="${escapeHtml(previewSrc)}" alt="" />
+          </div>
+          <div class="skin-info">
+            <div class="skin-name-row">
+              <span class="skin-name">${escapeHtml(skin.name)}</span>
+              <span class="tag">${tag}</span>
+            </div>
+            <div class="skin-desc">${escapeHtml(skin.description || '')}</div>
+            <div class="skin-meta">${escapeHtml(meta)}</div>
+          </div>
+          ${actions}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderEditorStates() {
+  skinStateGridEl.innerHTML = SKIN_STATES.map((st) => {
+    const data = editorImages[st.id] || '';
+    const preview = data
+      ? `<img class="state-preview-img" src="${escapeHtml(data)}" alt="" />`
+      : '<span class="state-preview-empty">未上传</span>';
+    const clearBtn = data
+      ? `<button class="btn small" type="button" data-state-clear="${st.id}">清除</button>`
+      : '';
+    return `
+      <div class="skin-state-card${data ? ' has-image' : ''}" data-state="${st.id}">
+        <div class="state-preview">${preview}</div>
+        <div class="state-info">
+          <div class="option-title">${escapeHtml(st.label)}</div>
+          <div class="option-desc">${escapeHtml(st.desc)}</div>
+        </div>
+        <div class="state-actions">
+          <label class="btn small state-upload-btn">
+            选择图片
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              data-state-upload="${st.id}"
+              hidden
+            />
+          </label>
+          ${clearBtn}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function openSkinEditor(skin) {
+  editorSkinId = skin?.id || null;
+  editorImages = { ...(skin?.images || {}) };
+  skinEditorTitleEl.textContent = skin ? '编辑宠物形象' : '新建自定义形象';
+  skinNameInputEl.value = skin?.name || '我的形象';
+  skinEditorDeleteBtn.hidden = !skin;
+  setEditorStatus('', '');
+  renderEditorStates();
+  skinEditorEl.hidden = false;
+  skinNameInputEl.focus();
+  skinNameInputEl.select();
+}
+
+function closeSkinEditor() {
+  skinEditorEl.hidden = true;
+  editorSkinId = null;
+  editorImages = {};
+  setEditorStatus('', '');
+}
+
+function switchTab(tab) {
+  tabButtons.forEach((btn) => {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  const showGeneral = tab === 'general';
+  tabGeneralEl.hidden = !showGeneral;
+  tabGeneralEl.classList.toggle('active', showGeneral);
+  tabAppearanceEl.hidden = showGeneral;
+  tabAppearanceEl.classList.toggle('active', !showGeneral);
+}
+
+// 读取图片并转为 data URL；过大的位图会按比例缩小到 512px 以内再转成 WebP/PNG。
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('无法解析图片内容'));
+    img.src = src;
+  });
+}
+
+async function fileToSkinDataUrl(file) {
+  if (!file || !/^image\/(png|jpeg|webp|gif)$/i.test(file.type || '')) {
+    throw new Error('仅支持 PNG / JPEG / WebP / GIF 图片');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('图片文件过大（最大 8MB）');
+  }
+  const original = await readFileAsDataUrl(file);
+  // 体积较小的 GIF 直接保留原图，保持动画效果
+  if (file.type === 'image/gif' && original.length <= 2.5 * 1024 * 1024) {
+    return original;
+  }
+
+  const img = await loadImage(original);
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  if (!width || !height) {
+    throw new Error('图片尺寸无效');
+  }
+  const maxDim = 512;
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const outW = Math.max(1, Math.round(width * scale));
+  const outH = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法处理图片');
+  ctx.clearRect(0, 0, outW, outH);
+  ctx.drawImage(img, 0, 0, outW, outH);
+
+  let output = canvas.toDataURL('image/webp', 0.9);
+  if (!output.startsWith('data:image/webp')) {
+    output = canvas.toDataURL('image/png');
+  }
+  if (output.length > 5 * 1024 * 1024) {
+    throw new Error('图片处理后仍然过大，请换一张更小的图片');
+  }
+  return output;
+}
+
 async function probeAuto() {
   probing = true;
   probeBtn.disabled = true;
@@ -149,7 +374,11 @@ async function probeAuto() {
 
 async function load() {
   try {
-    const cfg = await invoke('monitor_get_config');
+    const [cfg, skins] = await Promise.all([
+      invoke('monitor_get_config'),
+      invoke('pet_get_custom_skins').catch(() => []),
+    ]);
+    customSkins = Array.isArray(skins) ? skins : [];
     state = {
       servers: Array.isArray(cfg?.servers) ? cfg.servers : [],
       active_server_id: cfg?.active_server_id || null,
@@ -157,6 +386,7 @@ async function load() {
       theme: cfg?.theme || 'system',
       opencode_desktop_path: cfg?.opencode_desktop_path || '',
       opencode_cli_path: cfg?.opencode_cli_path || '',
+      pet_skin_id: cfg?.pet_skin_id || BUILTIN_SKIN_ID,
     };
     applyTheme(state.theme);
     alwaysOnTopEl.checked = state.always_on_top;
@@ -164,6 +394,7 @@ async function load() {
     desktopPathEl.value = state.opencode_desktop_path;
     cliPathEl.value = state.opencode_cli_path;
     render();
+    renderSkins();
   } catch (e) {
     setStatus(`读取配置失败：${e}`, 'err');
     return;
@@ -257,6 +488,112 @@ themeEl.addEventListener('change', () => {
   setStatus('主题预览中（保存后生效）', '');
 });
 
+// ---------- 宠物形象交互 ----------
+
+tabButtons.forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+addSkinBtn.addEventListener('click', () => openSkinEditor(null));
+
+skinListEl.addEventListener('change', (e) => {
+  const target = e.target;
+  if (target.name !== 'active-skin') return;
+  state.pet_skin_id = target.value;
+  renderSkins();
+  setStatus('已切换宠物形象（记得保存）', '');
+});
+
+skinListEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-skin-action="edit"]');
+  if (!btn) return;
+  const skin = customSkins.find((entry) => entry.id === btn.dataset.skinId);
+  if (skin) openSkinEditor(skin);
+});
+
+skinStateGridEl.addEventListener('change', async (e) => {
+  const input = e.target;
+  const stateId = input.dataset?.stateUpload;
+  if (!stateId) return;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  setEditorStatus('正在处理图片…', '');
+  try {
+    editorImages[stateId] = await fileToSkinDataUrl(file);
+    renderEditorStates();
+    setEditorStatus('图片已更新，点击“保存形象”生效', '');
+  } catch (err) {
+    setEditorStatus(`图片处理失败：${err?.message || err}`, 'err');
+  }
+});
+
+skinStateGridEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-state-clear]');
+  if (!btn) return;
+  const stateId = btn.dataset.stateClear;
+  delete editorImages[stateId];
+  renderEditorStates();
+  setEditorStatus('已清除该状态图片（点击“保存形象”生效）', '');
+});
+
+skinEditorSaveBtn.addEventListener('click', async () => {
+  const name = skinNameInputEl.value.trim() || '自定义形象';
+  if (Object.keys(editorImages).length === 0) {
+    setEditorStatus('请至少上传一个状态的图片', 'err');
+    return;
+  }
+  skinEditorSaveBtn.disabled = true;
+  setEditorStatus('正在保存形象…', '');
+  try {
+    const saved = await invoke('pet_save_custom_skin', {
+      skin: {
+        id: editorSkinId || '',
+        name,
+        images: { ...editorImages },
+      },
+    });
+    customSkins = Array.isArray(saved) ? saved : customSkins;
+    closeSkinEditor();
+    renderSkins();
+    setStatus('自定义形象已保存', 'ok');
+  } catch (e) {
+    setEditorStatus(`保存失败：${e}`, 'err');
+  } finally {
+    skinEditorSaveBtn.disabled = false;
+  }
+});
+
+skinEditorDeleteBtn.addEventListener('click', async () => {
+  if (!editorSkinId) return;
+  if (!window.confirm('确定删除这套自定义形象吗？删除后无法恢复。')) return;
+  const deletedId = editorSkinId;
+  skinEditorDeleteBtn.disabled = true;
+  try {
+    const remaining = await invoke('pet_delete_custom_skin', { id: deletedId });
+    customSkins = Array.isArray(remaining) ? remaining : customSkins;
+    if (state.pet_skin_id === deletedId) {
+      state.pet_skin_id = BUILTIN_SKIN_ID;
+    }
+    closeSkinEditor();
+    renderSkins();
+    setStatus('已删除自定义形象', 'ok');
+  } catch (e) {
+    setEditorStatus(`删除失败：${e}`, 'err');
+  } finally {
+    skinEditorDeleteBtn.disabled = false;
+  }
+});
+
+skinEditorCancelBtn.addEventListener('click', closeSkinEditor);
+skinEditorCloseBtn.addEventListener('click', closeSkinEditor);
+skinEditorEl.addEventListener('mousedown', (e) => {
+  if (e.target === skinEditorEl) closeSkinEditor();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !skinEditorEl.hidden) closeSkinEditor();
+});
+
 saveBtn.addEventListener('click', async () => {
   saveBtn.disabled = true;
   setStatus('正在保存…', '');
@@ -273,6 +610,7 @@ saveBtn.addEventListener('click', async () => {
       theme: state.theme || 'system',
       opencode_desktop_path: desktopPathEl.value || '',
       opencode_cli_path: cliPathEl.value || '',
+      pet_skin_id: state.pet_skin_id || BUILTIN_SKIN_ID,
     };
     const saved = await invoke('monitor_save_config', { config: payload });
     state = {
@@ -282,6 +620,7 @@ saveBtn.addEventListener('click', async () => {
       theme: saved?.theme || 'system',
       opencode_desktop_path: saved?.opencode_desktop_path || '',
       opencode_cli_path: saved?.opencode_cli_path || '',
+      pet_skin_id: saved?.pet_skin_id || BUILTIN_SKIN_ID,
     };
     alwaysOnTopEl.checked = state.always_on_top;
     themeEl.value = state.theme;
@@ -289,6 +628,7 @@ saveBtn.addEventListener('click', async () => {
     cliPathEl.value = state.opencode_cli_path;
     applyTheme(state.theme);
     render();
+    renderSkins();
     setStatus('已保存，宠物正在重新连接…', 'ok');
     await refreshLaunchHints();
     await probeAuto();

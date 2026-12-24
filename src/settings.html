@@ -10,111 +10,203 @@
     <header class="panel-header">
       <h1>OpenCode Pets · 设置</h1>
       <p class="panel-subtitle">
-        配置宠物要监控的 OpenCode 服务器以及窗口外观；保存后立即生效，宠物会自动重新连接。
+        配置宠物要监控的 OpenCode 服务器、窗口外观以及宠物形象；保存后立即生效。
       </p>
     </header>
 
+    <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+      <button
+        id="tab-btn-general"
+        class="tab-btn active"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="tab-general"
+        data-tab="general"
+      >
+        基本设置
+      </button>
+      <button
+        id="tab-btn-appearance"
+        class="tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tab-appearance"
+        data-tab="appearance"
+      >
+        宠物形象
+      </button>
+    </nav>
+
     <main class="panel-main">
-      <section>
-        <div class="section-head">
-          <h2>OpenCode 服务器</h2>
-          <div class="section-actions">
-            <button id="btn-probe" class="btn small">重新探测</button>
-            <button id="btn-add" class="btn small">＋ 添加服务器</button>
+      <div id="tab-general" class="tab-panel active" role="tabpanel" aria-labelledby="tab-btn-general">
+        <section>
+          <div class="section-head">
+            <h2>OpenCode 服务器</h2>
+            <div class="section-actions">
+              <button id="btn-probe" class="btn small">重新探测</button>
+              <button id="btn-add" class="btn small">＋ 添加服务器</button>
+            </div>
           </div>
-        </div>
-        <div class="server-table">
-          <div class="server-table-head">
-            <span></span>
-            <span>名称</span>
-            <span>地址</span>
-            <span>密码</span>
-            <span>状态 / 版本</span>
-            <span></span>
+          <div class="server-table">
+            <div class="server-table-head">
+              <span></span>
+              <span>名称</span>
+              <span>地址</span>
+              <span>密码</span>
+              <span>状态 / 版本</span>
+              <span></span>
+            </div>
+            <div id="server-list" class="server-list"></div>
           </div>
-          <div id="server-list" class="server-list"></div>
-        </div>
-        <p class="hint-text">
-          每行左侧的单选按钮表示当前宠物正在监控的服务器。“本地 OpenCode”由自动发现获得实际地址和版本；
-          自定义服务器的地址留空时也会自动发现，密码留空时读取 ~/.config/opencode/service.json。
-        </p>
-      </section>
+          <p class="hint-text">
+            每行左侧的单选按钮表示当前宠物正在监控的服务器。“本地 OpenCode”由自动发现获得实际地址和版本；
+            自定义服务器的地址留空时也会自动发现，密码留空时读取 ~/.config/opencode/service.json。
+          </p>
+        </section>
 
-      <section>
-        <div class="section-head">
-          <h2>打开 OpenCode</h2>
-        </div>
-        <div class="option-card">
-          <label class="field-label" for="opt-desktop-path">
-            <div class="option-title">OpenCode Desktop 地址</div>
-            <div class="option-desc">
-              桌面客户端可执行文件路径（也可填安装目录）；留空时自动查找常见安装位置
-            </div>
-          </label>
-          <input
-            id="opt-desktop-path"
-            class="text-input mono"
-            type="text"
-            placeholder="未找到，可手动填写路径"
-            spellcheck="false"
-            autocomplete="off"
-          />
-        </div>
-        <div class="option-card">
-          <label class="field-label" for="opt-cli-path">
-            <div class="option-title">OpenCode CLI 地址</div>
-            <div class="option-desc">
-              命令行可执行文件路径，或 PATH 中的命令名（如 opencode）；留空时自动查找常见安装位置
-            </div>
-          </label>
-          <input
-            id="opt-cli-path"
-            class="text-input mono"
-            type="text"
-            placeholder="未找到，可手动填写路径"
-            spellcheck="false"
-            autocomplete="off"
-          />
-        </div>
-        <p class="hint-text">
-          右键菜单“打开 OpenCode”会优先启动 OpenCode Desktop；找不到时尝试打开终端窗口运行 OpenCode CLI。
-          两者都失败才会提示失败。
-        </p>
-      </section>
-
-      <section>
-        <div class="section-head">
-          <h2>宠物与外观</h2>
-        </div>
-        <div class="option-card">
-          <label class="option-row" for="opt-always-on-top">
-            <div>
-              <div class="option-title">窗口置顶</div>
-              <div class="option-desc">宠物始终显示在其他窗口上方（关闭后可能被其他窗口遮挡）</div>
-            </div>
-            <input id="opt-always-on-top" type="checkbox" class="switch" />
-          </label>
-        </div>
-        <div class="option-card">
-          <div class="option-row">
-            <div>
-              <div class="option-title">界面主题</div>
-              <div class="option-desc">右键菜单、设置和日志窗口的背景色；跟随系统时使用系统的亮色/暗色设置</div>
-            </div>
-            <select id="opt-theme" class="select">
-              <option value="system">跟随系统</option>
-              <option value="light">亮色</option>
-              <option value="dark">暗色</option>
-            </select>
+        <section>
+          <div class="section-head">
+            <h2>打开 OpenCode</h2>
           </div>
-        </div>
-      </section>
+          <div class="option-card">
+            <label class="field-label" for="opt-desktop-path">
+              <div class="option-title">OpenCode Desktop 地址</div>
+              <div class="option-desc">
+                桌面客户端可执行文件路径（也可填安装目录）；留空时自动查找常见安装位置
+              </div>
+            </label>
+            <input
+              id="opt-desktop-path"
+              class="text-input mono"
+              type="text"
+              placeholder="未找到，可手动填写路径"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </div>
+          <div class="option-card">
+            <label class="field-label" for="opt-cli-path">
+              <div class="option-title">OpenCode CLI 地址</div>
+              <div class="option-desc">
+                命令行可执行文件路径，或 PATH 中的命令名（如 opencode）；留空时自动查找常见安装位置
+              </div>
+            </label>
+            <input
+              id="opt-cli-path"
+              class="text-input mono"
+              type="text"
+              placeholder="未找到，可手动填写路径"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </div>
+          <p class="hint-text">
+            右键菜单“打开 OpenCode”会优先启动 OpenCode Desktop；找不到时尝试打开终端窗口运行 OpenCode CLI。
+            两者都失败才会提示失败。
+          </p>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <h2>宠物与外观</h2>
+          </div>
+          <div class="option-card">
+            <label class="option-row" for="opt-always-on-top">
+              <div>
+                <div class="option-title">窗口置顶</div>
+                <div class="option-desc">宠物始终显示在其他窗口上方（关闭后可能被其他窗口遮挡）</div>
+              </div>
+              <input id="opt-always-on-top" type="checkbox" class="switch" />
+            </label>
+          </div>
+          <div class="option-card">
+            <div class="option-row">
+              <div>
+                <div class="option-title">界面主题</div>
+                <div class="option-desc">右键菜单、设置和日志窗口的背景色；跟随系统时使用系统的亮色/暗色设置</div>
+              </div>
+              <select id="opt-theme" class="select">
+                <option value="system">跟随系统</option>
+                <option value="light">亮色</option>
+                <option value="dark">暗色</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div
+        id="tab-appearance"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-btn-appearance"
+        hidden
+      >
+        <section>
+          <div class="section-head">
+            <h2>宠物形象</h2>
+            <div class="section-actions">
+              <button id="btn-add-skin" class="btn small" type="button">＋ 新建自定义形象</button>
+            </div>
+          </div>
+          <p class="hint-text">
+            每套形象都使用同一套固定状态机（空闲 / 工作中 / 忙碌 / 调用工具中 / 等你回复 / 出错了 /
+            找不到 OpenCode）。左侧选择想使用的形象，切换后点击底部“保存设置”生效；自定义形象可点“编辑”上传图片。
+          </p>
+          <div id="skin-list" class="skin-list"></div>
+          <p class="hint-text">
+            内置的 DeepSeek 形象不可编辑。自定义形象未上传的状态会回退显示空闲形象；支持
+            PNG / JPEG / WebP / GIF，过大的图片会自动缩小保存。
+          </p>
+        </section>
+      </div>
     </main>
 
     <footer class="panel-footer">
       <span id="save-status" class="status-text"></span>
       <button id="btn-save" class="btn primary">保存设置</button>
     </footer>
+
+    <!-- 自定义形象编辑界面 -->
+    <div id="skin-editor" class="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="skin-editor-title">
+        <header class="modal-header">
+          <h2 id="skin-editor-title">编辑宠物形象</h2>
+          <button id="skin-editor-close" class="btn small" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div class="modal-body">
+          <div class="option-card">
+            <label class="field-label" for="skin-name-input">
+              <div class="option-title">形象名称</div>
+              <div class="option-desc">显示在宠物形象列表中的名称（最多 40 个字符）</div>
+            </label>
+            <input
+              id="skin-name-input"
+              class="text-input"
+              type="text"
+              maxlength="40"
+              placeholder="我的形象"
+              autocomplete="off"
+            />
+          </div>
+          <p class="hint-text">
+            状态机固定不变，请为每个状态上传一张对应图片（留空的状态会回退到空闲状态图片）。
+            建议使用透明背景的方形图片。
+          </p>
+          <div id="skin-state-grid" class="skin-state-grid"></div>
+          <p id="skin-editor-status" class="status-text"></p>
+        </div>
+        <footer class="modal-footer">
+          <button id="skin-editor-delete" class="btn danger" type="button">删除此形象</button>
+          <div class="modal-footer-right">
+            <button id="skin-editor-cancel" class="btn" type="button">取消</button>
+            <button id="skin-editor-save" class="btn primary" type="button">保存形象</button>
+          </div>
+        </footer>
+      </div>
+    </div>
 
     <script type="module" src="./settings.js"></script>
   </body>

@@ -7,15 +7,27 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <!-- 悬浮宠物：窗口透明无边框，只显示宠物本体（“大肥鱼” DeepSeek 娘立绘，本地打包资源） -->
-    <div id="pet" class="pet behavior-disconnected" title="">
+    <!-- 悬浮宠物：窗口透明无边框，只显示宠物本体；形象由内置动画或自定义图片套件决定 -->
+    <div id="pet" class="pet behavior-disconnected skin-builtin" title="">
       <div class="pet-aura"></div>
       <div class="pet-shadow"></div>
+      <video
+        id="pet-video"
+        class="pet-char pet-video"
+        autoplay
+        loop
+        muted
+        playsinline
+        preload="auto"
+        aria-hidden="true"
+      ></video>
       <img
-        class="pet-char"
+        id="pet-image"
+        class="pet-char pet-image"
         src="./assets/deepseek.webp"
         alt=""
         draggable="false"
+        hidden
         aria-hidden="true"
       />
       <div id="pet-badge" class="pet-badge"></div>

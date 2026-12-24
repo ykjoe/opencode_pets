@@ -1,0 +1,58 @@
+// 宠物形象定义：状态机固定为 7 个大状态，内置 DeepSeek 形象与自定义形象共用同一套状态。
+
+export const BUILTIN_SKIN_ID = 'deepseek';
+
+// 固定状态列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）
+export const SKIN_STATES = [
+  { id: 'idle', label: '空闲', desc: '没有活跃对话，安静待机' },
+  { id: 'working', label: '工作中', desc: '有至少一个活跃对话正在处理' },
+  { id: 'busy', label: '忙碌', desc: '同时有 3 个及以上活跃对话' },
+  { id: 'tool', label: '调用工具中', desc: '有对话正在调用工具' },
+  { id: 'waiting', label: '等你回复', desc: '有对话正在等待用户输入' },
+  { id: 'error', label: '出错了', desc: '任一对话处于错误状态' },
+  { id: 'disconnected', label: '找不到 OpenCode', desc: '无法连接或尚未连接服务器' },
+];
+
+// 内置 DeepSeek 形象（动画素材来自 dsh-pet，详见 assets/skins/deepseek/NOTICE.txt）
+export const BUILTIN_SKIN = {
+  id: BUILTIN_SKIN_ID,
+  name: 'DeepSeek 娘',
+  builtin: true,
+  description: '内置形象，使用 dsh-pet 的 DeepSeek 透明动画，按状态播放不同动作',
+  preview: './assets/skins/deepseek/preview.png',
+  assets: {
+    idle: './assets/skins/deepseek/idle.webm',
+    working: './assets/skins/deepseek/working.webm',
+    busy: './assets/skins/deepseek/busy.webm',
+    tool: './assets/skins/deepseek/tool.webm',
+    waiting: './assets/skins/deepseek/waiting.webm',
+    error: './assets/skins/deepseek/error.webm',
+    disconnected: './assets/skins/deepseek/disconnected.webm',
+  },
+  // WebM 无法播放时的 GIF 动画回退（例如部分 Linux WebKitGTK 环境缺少 VP9 解码器）
+  fallbackGifs: {
+    idle: './assets/skins/deepseek/idle.gif',
+    working: './assets/skins/deepseek/working.gif',
+    busy: './assets/skins/deepseek/busy.gif',
+    tool: './assets/skins/deepseek/tool.gif',
+    waiting: './assets/skins/deepseek/waiting.gif',
+    error: './assets/skins/deepseek/error.gif',
+    disconnected: './assets/skins/deepseek/disconnected.gif',
+  },
+};
+
+// 自定义形象某个状态要显示的图片：优先精确状态，其次空闲，再退回任意一张已上传图片。
+export function skinImageForState(skin, state) {
+  if (!skin || skin.builtin) return '';
+  const images = skin.images || {};
+  if (images[state]) return images[state];
+  if (images.idle) return images.idle;
+  for (const { id } of SKIN_STATES) {
+    if (images[id]) return images[id];
+  }
+  return '';
+}
+
+export function customSkinPreview(skin) {
+  return skinImageForState(skin, 'idle') || './assets/deepseek.webp';
+}

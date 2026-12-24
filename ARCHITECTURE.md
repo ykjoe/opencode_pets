@@ -37,23 +37,26 @@ opencode_pets/
 │   └── src/
 │       ├── main.rs             # Tauri boot, tray setup, global menu event dispatch, command registration
 │       ├── commands.rs         # Tauri commands over opencode_monitor + window helpers
-│       ├── config.rs           # Persistent config (servers, window/theme, Desktop/CLI paths)
+│       ├── config.rs           # Persistent config (servers, window/theme, Desktop/CLI paths, active skin id)
+│       ├── skins.rs            # Custom pet-skin storage (skins.json, fixed-state image validation)
 │       ├── launcher.rs         # OpenCode Desktop launch + CLI-in-terminal fallback
 │       ├── menu.rs             # Right-click menu popup window, system tray, menu event handling
 │       ├── always_on_top.rs    # Periodic topmost re-assertion watchdog (no focus stealing)
 │       └── logging.rs          # In-memory + file log sink for diagnostics
 └── src/                        # Web frontend (offline-first static files)
     ├── index.html              # Floating pet page (pet body + hidden notice bubble)
-    ├── assets/deepseek.webp    # Bundled “大肥鱼” DeepSeek 娘 character art (offline asset)
-    ├── style.css               # Pet styles, bundled character art, mood animations, transparent page
-    ├── main.js                 # Pet logic: monitor polling/SSE, behavior mapping, drag, right-click trigger
+    ├── assets/deepseek.webp    # Fallback static DeepSeek 娘 art (offline asset)
+    ├── assets/skins/deepseek/  # Built-in DeepSeek skin: 7 state WebM animations + GIF fallbacks + preview.png + NOTICE.txt (MIT, dsh-pet)
+    ├── style.css               # Pet styles, character/video sizing, mood animations, transparent page
+    ├── skins.js                # Fixed state list, built-in DeepSeek skin metadata, custom-skin image fallback
+    ├── main.js                 # Pet logic: monitor polling/SSE, behavior mapping, skin switching, drag, right-click trigger
     ├── theme.js                # Shared theme helper (system/light/dark → data-theme)
     ├── tauri.js                # Shared Tauri global API lookup helper
     ├── menu.html               # Context menu popup window markup (transparent, borderless)
     ├── menu.css                # Context menu popup window styles
     ├── menu.js                 # Context menu actions + blur/Esc/outside-click dismissal
-    ├── settings.html           # Settings window markup
-    ├── settings.js             # Server-list editor logic
+    ├── settings.html           # Settings window markup (基本设置 / 宠物形象 tabs + skin editor modal)
+    ├── settings.js             # Server-list, launch-path, window settings and skin editor logic
     ├── logs.html               # Log viewer window markup
     ├── logs.js                 # Live log viewer logic
     └── panel.css               # Shared styles for settings and logs windows
@@ -76,7 +79,7 @@ flowchart TD
     LogsWin <-->|Tauri IPC<br/>log commands| Backend
 
     Backend <-->|Rust function call| Monitor[opencode_monitor crate<br/>Rust core]
-    Backend <-->|read/write| ConfigFile[(~/.config/opencode-pets/<br/>config.json)]
+    Backend <-->|read/write| ConfigFile[(~/.config/opencode-pets/<br/>config.json + skins.json)]
     Backend -->|tray/menu handlers| Menu[menu.rs]
     Backend -->|explicit user action| Client[OpenCode Desktop<br/>fallback: OpenCode CLI in terminal]
     Monitor <-->|HTTP + SSE<br/>127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
@@ -136,12 +139,14 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 - `commands.rs` — Tauri commands. Monitoring commands accept an optional `server_id` (camelCase arg `serverId`) so one process can address multiple configured servers:
   - `monitor_init`, `monitor_poll_state`, `monitor_get_conversations` — resolve connection (configured URL/password or auto discovery), poll state.
   - `monitor_subscribe_events`, `monitor_unsubscribe_events` — SSE background thread with a generation counter; each subscription gets a new generation, stale threads stop emitting. Events are emitted app-wide as `monitor-event` with payload `{ server_id, event }`.
-  - `monitor_get_config`, `monitor_save_config` — read/write `AppConfig`; saving applies window settings (always-on-top, native theme) and emits `config-changed` so the pet reconnects and re-subscribes.
+  - `monitor_get_config`, `monitor_save_config` — read/write `AppConfig`; saving applies window settings (always-on-top, native theme) and emits `config-changed` so the pet reloads its skin, reconnects and re-subscribes.
   - `monitor_probe_server` — returns `ServerProbe { server_url, server_version, connected, error }` for a server id or `None` (auto-discovered), used by the settings table without treating connection failure as a command error.
   - `monitor_log`, `monitor_get_logs`, `monitor_get_log_path` — frontend-to-backend logging and log viewer support.
+  - `pet_get_custom_skins`, `pet_save_custom_skin(skin)`, `pet_delete_custom_skin(id)` — read/upsert/delete user-defined pet skins in `skins.json`. Images are validated as `data:image/(png|jpeg|webp|gif);base64,...` data URLs keyed by the fixed state IDs (`idle|working|busy|tool|waiting|error|disconnected`); saving/deleting emits `skins-changed` so the pet reloads its active skin. Deleting the active custom skin resets `pet_skin_id` to `deepseek`.
   - `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`, `pet_get_launch_hints` — pet window lifecycle and actions. `pet_show_context_menu(clientX, clientY, dpr)` positions the hidden `menu` window exactly at the click point (clamped only when needed to the work area of the containing monitor) and focuses it; `pet_menu_action` hides it and dispatches the chosen action. Settings and logs sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`) and keep their taskbar entries; reopening an existing window shows and focuses it. `pet_open_opencode` delegates to `launcher::open_opencode` (Desktop first, CLI-in-terminal fallback); `pet_get_launch_hints` returns the auto-guessed Desktop/CLI paths (lookup only, no process spawn) for settings placeholders.
   - Connection resolution: if the selected `ServerProfile` has a non-empty `url` it is used (validated `http(s)://`), otherwise `discover_server()` runs; if it has a non-empty `password` it is used, otherwise `~/.config/opencode/service.json` is read. `server_id = None` means auto-discovery mode.
-- `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`, `ThemePreference`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. `AppConfig` also holds general app settings: `always_on_top` (default `true`), `theme` (`system`/`light`/`dark`, default `system`), `opencode_desktop_path` and `opencode_cli_path` (both blank = auto-guess). Detailed schema is in `doc/design.md`.
+- `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`, `ThemePreference`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. `AppConfig` also holds general app settings: `always_on_top` (default `true`), `theme` (`system`/`light`/`dark`, default `system`), `opencode_desktop_path` and `opencode_cli_path` (both blank = auto-guess), and `pet_skin_id` (default `deepseek`, otherwise a custom skin ID). Detailed schema is in `doc/design.md`.
+- `skins.rs` — Custom pet-skin persistence: loads/saves `~/.config/opencode-pets/skins.json` next to `config.json`, validates names/IDs and that every image is a supported image data URL for a known state; rejects unknown states and empty skin image sets. `deepseek` is the packaged built-in skin and is never written to `skins.json`.
 - `launcher.rs` — Implements `打开 OpenCode`. Tries OpenCode Desktop first: uses `opencode_desktop_path` if set (file, directory, `.app` bundle, or Windows shortcut), otherwise guesses common install locations per platform (Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-desktop.exe`, macOS `/Applications/OpenCode.app`, Linux PATH/common dirs, WSL `/mnt/c/Users/*/AppData/Local/Programs/...`). If Desktop spawn fails, resolves the CLI from `opencode_cli_path` or guesses common locations/PATH and opens a terminal window running it (`x-terminal-emulator`/`gnome-terminal`/`xterm`… on Linux, `osascript` Terminal on macOS, `cmd /C start … cmd /K` on Windows). Only when both fail does it return an error (logged and surfaced as `pet-notice`).
 - `menu.rs` — Right-click menu popup window and system tray:
   - The pet context menu is an independent transparent, borderless, always-on-top, taskbar-less window (`menu`, pre-created hidden from `tauri.conf.json`, page `menu.html`, 210×228 to exactly fit the 6 items + 2 separators). It is shown at the actual click point: the frontend `contextmenu` handler passes `clientX`/`clientY` and `devicePixelRatio` to `pet_show_context_menu`, and the backend computes physical position as main window inner position + click offset × scale (falling back to `app.cursor_position()`), then clamps only if needed to the work area of the monitor containing that point and re-asserts topmost. This replaces native popup menus, which on GTK close on right-button release and misplace under scaling, and gives consistent styling cross-platform.
@@ -152,10 +157,10 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 - `always_on_top.rs` — Periodic (600 ms) topmost watchdog while `always_on_top` is enabled: on Windows calls `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE|…)` on visible pet/menu windows, on Linux calls GTK `set_keep_above(true)` + GDK `raise()`, on macOS re-applies `set_always_on_top(true)`. It never steals focus, respects the settings toggle, and raises the menu above the pet when the menu is visible. This is needed because `set_always_on_top(true)` alone is a no-op once already set and other topmost windows can still cover the pet.
 - `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated errors. Never logs secrets.
 - `capabilities/default.json` — Grants `core:default` to the `main`, `menu`, `settings`, and `logs` windows so frontend `invoke`/`listen` work.
-- `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable. Menu window: 210×228, same flags plus `visible: false`, `url: "menu.html"`. `withGlobalTauri: true`; CSP `default-src 'self'`. Runtime also enforces `set_skip_taskbar(true)` on `main`/`menu` and `set_skip_taskbar(false)` on lazily created `settings`/`logs`, so the pet has only the tray icon while the settings/logs windows keep their taskbar entries.
+- `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable. Menu window: 210×228, same flags plus `visible: false`, `url: "menu.html"`. `withGlobalTauri: true`; CSP `default-src 'self'; img-src 'self' data:; media-src 'self'` (allows offline bundled animations and user-uploaded skin images stored as data URLs). Runtime also enforces `set_skip_taskbar(true)` on `main`/`menu` and `set_skip_taskbar(false)` on lazily created `settings`/`logs`, so the pet has only the tray icon while the settings/logs windows keep their taskbar entries.
 
 **Inputs:** Tauri commands from frontends, native menu/tray events, config file on disk.
-**Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`), tray menu, sub-windows, Desktop/CLI client launch.
+**Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`, `skins-changed`), tray menu, sub-windows, Desktop/CLI client launch.
 
 ### 3.3. Web frontends
 
@@ -164,8 +169,8 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 **Responsibility:** Renders the floating pet and its auxiliary windows. Communicates with the backend exclusively through Tauri commands and events. Never accesses the OpenCode server directly. Fully offline: no CDN, no inline scripts (CSP-safe).
 
 **Floating pet (`index.html`, `style.css`, `main.js`):**
-- The page background is fully transparent; only the pet body is visible. The pet is the “大肥鱼” DeepSeek 娘 character art (`assets/deepseek.webp`, bundled locally and loaded offline) layered over an aura and shadow, with an optional state badge and `z Z` for sleeping. No panels, headers, status bar, or decorative background.
-- The behavior state machine is mutually exclusive and unchanged: `behaviorForState(MonitorState)` returns exactly one of `disconnected | error | busy | tool | waiting | working | idle`, applied as a single `behavior-*` class on the pet element. CSS uses that class to switch the character animation, glow/aura color, badge emoji, and filter:
+- The page background is fully transparent; only the pet body is visible, layered over an aura and shadow with an optional state badge and `z Z`. No panels, headers, status bar, or decorative background. The default built-in skin (`DeepSeek 娘`, ID `deepseek`) plays bundled 16:9 transparent WebM animations from `assets/skins/deepseek/` (derived from dsh-pet, MIT, see `NOTICE.txt`); if WebM playback fails (e.g. missing VP9 decoder in some Linux WebKitGTK builds) it falls back to the matching bundled GIF animation, then to static `assets/deepseek.webp` if no GIF is available. Custom skins display the user-uploaded image for each state (falling back to `idle`, then any uploaded image, then static art).
+- The behavior state machine is mutually exclusive and fixed across all skins: `behaviorForState(MonitorState)` returns exactly one of `disconnected | error | busy | tool | waiting | working | idle` — applied as a single `behavior-*` class on the pet element. The state selects both the CSS behavior and the active skin's per-state asset (`skins.js`): built-in WebM maps `idle→待机呼吸休闲`, `working→思考冒泡`, `busy→忙碌点按`, `tool→清点归档`, `waiting→原地踱步张望`, `error→垂头叹气冒汗`, `disconnected→原地小憩沉眠`; custom skins use their uploaded image for that state. CSS still switches glow/aura color, badge emoji, and filter (and motion animations for custom static images):
   - `disconnected` — grey desaturated, slow sway; shown when no server is reachable.
   - `error` — red shake + pulsing aura + red glow, 💢 badge when any conversation status is `error`.
   - `busy` — fast wobble + aura pulse, 💫 badge when `active_conversations >= 3`.
@@ -176,8 +181,8 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 - Hover tooltip (`title`) shows behavior text, active/total counts, and server URL; otherwise no text is displayed.
 - Left mouse button drags the window (`pet_start_dragging` → `window.start_dragging()`), with a short squash animation on press.
 - Right-click prevents the web context menu and invokes `pet_show_context_menu` with the click point (`clientX`/`clientY`/`dpr`), which shows the separate `menu` popup window exactly at the click (clamped only when needed to stay inside the monitor work area; not clipped by the small transparent pet window).
-- Listens for `monitor-event` (filtered by `server_id`), `pet-refresh`, `pet-notice` (temporary bubble), and `config-changed` (reload config → refresh → resubscribe SSE).
-- Initializes by loading the active server ID from config, refreshing state, subscribing to SSE, and starting a 5-second polling fallback timer.
+- Listens for `monitor-event` (filtered by `server_id`), `pet-refresh`, `pet-notice` (temporary bubble), `config-changed` (reload config + active skin → refresh → resubscribe SSE), and `skins-changed` (reload active skin only, applying edits live without reconnecting).
+- Initializes by loading the active server ID and active skin (`monitor_get_config` + `pet_get_custom_skins`; unknown skin ID falls back to built-in DeepSeek), refreshing state, subscribing to SSE, and starting a 5-second polling fallback timer.
 - `tauri.js` centralizes lookup of `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen`.
 
 **Context menu window (`menu.html`, `menu.css`, `menu.js`):**
@@ -186,14 +191,15 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 - Clicking an item invokes `pet_menu_action` with the action name; the backend hides the window first, then performs it.
 
 **Settings window (`settings.html`, `settings.js`):**
-- Opened from the pet right-click menu or tray (`settings.html`, label `settings`, 760×640), normal decorated resizable window, themed via `data-theme` from the saved `theme` preference.
+- Opened from the pet right-click menu or tray (`settings.html`, label `settings`, 760×640), normal decorated resizable window, themed via `data-theme` from the saved `theme` preference. It has two tabs: **基本设置** (all existing sections) and **宠物形象**.
+- **宠物形象 tab**: lists skin cards (a radio selector, preview thumbnail, name, built-in/custom tag, and upload/state summary) for the built-in `DeepSeek 娘` and every custom skin. Built-in has no edit button; every custom skin has an **编辑** button on the right. “＋ 新建自定义形象” opens the editor modal with a name field and one upload slot per fixed state (空闲/工作中/忙碌/调用工具中/等你回复/出错了/找不到 OpenCode); uploaded images are resized to ≤512px (small GIFs kept as-is) and saved as data URLs via `pet_save_custom_skin`. Custom skins can also be deleted from the editor. Selecting a skin updates local `pet_skin_id` and is persisted by “保存设置”; custom skin edits save immediately and emit `skins-changed`.
 - **Server table** (columns: selected radio, 名称, 地址, 密码, 状态/版本, 操作):
   - First row is the auto-discovered local OpenCode (`active_server_id = null`), shown as a real table row with its probed address, version, and connection status from `monitor_probe_server(null)` (no generic “auto discover” option card). A “重新探测” button re-runs the probe.
   - User-defined server rows edit name, URL (blank = auto discovery), password (blank = read `~/.config/opencode/service.json`), can be selected as active via radio, added, or deleted.
   - The checked radio and highlighted row indicate the currently monitored server.
 - **打开 OpenCode section**: “OpenCode Desktop 地址” (`opencode_desktop_path`) and “OpenCode CLI 地址” (`opencode_cli_path`) text fields; blank means auto-guess common install locations/PATH. When empty, the placeholder shows the actual guessed path from `pet_get_launch_hints` (the plain `<path>` itself), or a “not found” hint if guessing failed.
 - **Pet & appearance section**: “窗口置顶” toggle (`always_on_top`) and “界面主题” select (`system` / `light` / `dark`, live preview).
-- “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves, applies always-on-top (including enabling/disabling the topmost watchdog), taskbar flags and native theme to windows, and emits `config-changed`, so the pet reconnects and menu/logs/settings themes refresh without restart.
+- “保存设置” sends the whole config (including `pet_skin_id`) via `monitor_save_config`; backend normalizes/saves, applies always-on-top (including enabling/disabling the topmost watchdog), taskbar flags and native theme to windows, and emits `config-changed`, so the pet reloads its skin, reconnects, and menu/logs/settings themes refresh without restart.
 
 **Logs window (`logs.html`, `logs.js`):**
 - Opened from `查看日志` (`logs.html`, label `logs`), normal decorated window, themed via `data-theme`. Shows log file path and live in-memory logs, refreshing every second, with a manual refresh button.
@@ -249,11 +255,11 @@ On network error, authentication failure, or server not running: degrade gracefu
 |------|-----------|-------|
 | `opencode_monitor` sub-modules | Rust function calls | Same crate, direct module calls |
 | Tauri backend ↔ `opencode_monitor` | Rust function calls | `commands.rs` calls crate functions |
-| Tauri backend ↔ pet frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_get_config`, `monitor_save_config`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`, `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`; Events: `monitor-event`, `pet-refresh`, `pet-notice`, `config-changed` |
+| Tauri backend ↔ pet frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_get_config`, `monitor_save_config`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`, `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`, `pet_get_custom_skins`; Events: `monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`, `skins-changed` |
 | Tauri backend ↔ context menu window | Tauri IPC (invoke + listen) | Commands: `pet_menu_action`, `pet_hide_menu`; Event: `menu-shown` |
-| Tauri backend ↔ settings/logs frontends | Tauri IPC (invoke) | Settings: `monitor_get_config`, `monitor_save_config`, `monitor_probe_server`, `pet_get_launch_hints`; Logs: `monitor_get_logs`, `monitor_get_log_path` |
+| Tauri backend ↔ settings/logs frontends | Tauri IPC (invoke) | Settings: `monitor_get_config`, `monitor_save_config`, `monitor_probe_server`, `pet_get_launch_hints`, `pet_get_custom_skins`, `pet_save_custom_skin`, `pet_delete_custom_skin`; Logs: `monitor_get_logs`, `monitor_get_log_path` |
 | Tray menu ↔ backend | Tauri menu events | Single global handler in `main.rs` dispatches `pet.action.*` tray IDs defined in `menu.rs` to `perform_action` (same actions as the pet popup menu) |
-| Backend ↔ config file | Filesystem JSON | `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`) |
+| Backend ↔ config files | Filesystem JSON | `$XDG_CONFIG_HOME/opencode-pets/config.json` (app settings) and `skins.json` (custom skin images as data URLs); default `~/.config/opencode-pets/` |
 | Backend ↔ OpenCode Desktop / CLI | Process spawn on user action | User-initiated `打开 OpenCode` only; Desktop first, terminal CLI fallback; error only if both fail |
 
 ---
@@ -287,7 +293,7 @@ The current UI shows one pet driven by the active server profile. The data layer
 - **Local-only**: Auto-discovery connects only to local addresses. User-configured profiles are intended for local OpenCode servers; the backend validates `http(s)://` but otherwise treats the URL as user-supplied.
 - **No secret logging**: Runtime logs never contain the authentication password.
 - **Credential storage**: The password field in `~/.config/opencode-pets/config.json` is stored in plain text (best-effort `0600` on Unix). Leaving it blank is recommended so credentials stay in `~/.config/opencode/service.json`.
-- **CSP**: `default-src 'self'`; all scripts are local module files, no CDN or inline scripts.
+- **CSP**: `default-src 'self'; img-src 'self' data:; media-src 'self'`; all scripts are local module files, no CDN or inline scripts. `data:` images are limited to user-uploaded skin previews/images stored by the backend; animations are bundled local WebM files.
 - **Menu window bound to monitor**: The popup menu window opens exactly at the click point, is clamped only as needed to the work area of the monitor containing that point, and is hidden on focus loss, so it cannot linger above other applications.
 - **Always-on-top durability**: Because OS topmost flags do not prevent other topmost/privileged windows from covering the pet and repeated `set_always_on_top(true)` calls may be no-ops, a low-frequency watchdog re-asserts topmost without stealing focus while the setting is enabled.
 

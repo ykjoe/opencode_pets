@@ -6,6 +6,7 @@ mod config;
 mod launcher;
 mod logging;
 mod menu;
+mod skins;
 
 fn main() {
     logging::init();
@@ -45,6 +46,9 @@ fn main() {
             commands::pet_open_logs,
             commands::pet_open_opencode,
             commands::pet_get_launch_hints,
+            commands::pet_get_custom_skins,
+            commands::pet_save_custom_skin,
+            commands::pet_delete_custom_skin,
         ])
         .run(tauri::generate_context!());
 

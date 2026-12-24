@@ -1,5 +1,6 @@
 use crate::config::{self, AppConfig, ServerProfile, ThemePreference};
 use crate::logging;
+use crate::skins::CustomSkin;
 use opencode_monitor::auth::{load_password, service_config_path};
 use opencode_monitor::{MonitorClient, ServerEvent, discover_server};
 use std::path::Path;
@@ -422,6 +423,38 @@ pub fn pet_get_launch_hints() -> LaunchPathHints {
             .map(|path| path.to_string_lossy().to_string()),
         cli: crate::launcher::guessed_cli_path().map(|path| path.to_string_lossy().to_string()),
     }
+}
+
+/// 获取用户保存的自定义宠物形象列表（不含内置 DeepSeek 形象）。
+#[command]
+pub fn pet_get_custom_skins() -> Result<Vec<CustomSkin>, String> {
+    Ok(crate::skins::load_custom_skins())
+}
+
+/// 新增或更新一套自定义宠物形象；返回更新后的自定义形象列表。
+#[command]
+pub fn pet_save_custom_skin(app: AppHandle, skin: CustomSkin) -> Result<Vec<CustomSkin>, String> {
+    let skins = crate::skins::upsert_custom_skin(skin)?;
+    logging::log(
+        "INFO",
+        format!("自定义宠物形象已保存: 共 {} 套", skins.len()),
+    );
+    let _ = app.emit("skins-changed", ());
+    Ok(skins)
+}
+
+/// 删除一套自定义宠物形象；若它正在使用中则回退到内置 DeepSeek 形象。
+#[command]
+pub fn pet_delete_custom_skin(app: AppHandle, id: String) -> Result<Vec<CustomSkin>, String> {
+    let skins = crate::skins::delete_custom_skin(&id)?;
+    let mut cfg = config::load_config();
+    if cfg.pet_skin_id == id {
+        cfg.pet_skin_id = crate::skins::BUILTIN_SKIN_ID.to_string();
+        let _ = config::save_config(cfg)?;
+    }
+    logging::log("INFO", format!("自定义宠物形象已删除: {id}"));
+    let _ = app.emit("skins-changed", ());
+    Ok(skins)
 }
 
 // ---------- 窗口与系统操作辅助函数 ----------

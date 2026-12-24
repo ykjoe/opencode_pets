@@ -21,15 +21,18 @@
     "always_on_top": true,
     "theme": "system",
     "opencode_desktop_path": "",
-    "opencode_cli_path": ""
+    "opencode_cli_path": "",
+    "pet_skin_id": "deepseek"
   }
   ```
+- `pet_skin_id` selects the active skin: `deepseek` (built-in) or a custom skin ID from `skins.json`; blank/missing defaults to `deepseek`, and unknown IDs fall back to the built-in skin in the frontend.
+- Custom skins are stored separately in `$XDG_CONFIG_HOME/opencode-pets/skins.json` as an array of `{ "id": "custom-<millis>", "name": "...", "images": { "idle": "data:image/png;base64,...", ... } }` (`0600` on Unix). Keys must be among the fixed states `idle|working|busy|tool|waiting|error|disconnected`; images must be PNG/JPEG/WebP/GIF data URLs and a skin must contain at least one image. Built-in `deepseek` is never stored there.
 - `active_server_id = null` (or referencing a deleted server) means the auto-discovered local OpenCode is selected.
 - `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save, and gates the periodic topmost watchdog (`always_on_top.rs`, 600 ms, Windows `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)`, Linux GTK `keep_above` + `raise`, macOS `set_always_on_top`) that re-asserts topmost above other windows without stealing focus.
 - `theme` is `system | light | dark` (default `system`); applied via CSS `data-theme` on menu/settings/logs pages and `window.set_theme` for native decorations.
 - `opencode_desktop_path` / `opencode_cli_path` are trimmed; blank means auto-guess on `打开 OpenCode`. Desktop path may be an executable, an install directory, or a `.app` bundle / Windows shortcut; CLI path may be a full path or a command name resolved through `PATH`.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
-- `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`.
+- `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`, and defaults blank `pet_skin_id` to `deepseek`.
 
 ## Connection Channel
 
@@ -47,21 +50,23 @@
 - Otherwise `outcome` of `succeeded`/empty -> `Idle`; `error`/`failed` -> `Error`; anything else -> `Idle`.
 - `token_count = input + output`; `last_message_at` from `time.updated` milliseconds.
 
-## Pet Behavior Mapping
+## Pet Behavior Mapping & Skins
 
-The pet is the stylized “大肥鱼” DeepSeek 娘 fan-art character (blue long hair, whale fin ears and tail, dark-blue/white maid dress) bundled locally as `src/assets/deepseek.webp` (source: `https://xn--pssy23gqgbz2d718b.com/assets/portraits/deepseek.webp`, resized to 450×800 WebP for offline use). The state machine stays mutually exclusive: exactly one `behavior-*` class is applied, switching character animation, glow/aura, badge and filter.
+The pet has a **fixed, mutually exclusive state machine**: exactly one `behavior-*` class is applied, switching the active skin's per-state asset together with glow/aura, badge and filter. Skins only customize the images/animations for these states; they never change the state logic or names.
 
-| Behavior | Condition from `MonitorState` | Badge | Motion / visual |
-|----------|------------------------------|-------|-----------------|
-| `disconnected` | command failed / `connected == false` | — | grey desaturated, slow sway |
-| `error` | any conversation `status == "error"` | 💢 | red shake + pulsing red aura/glow |
-| `busy` | `active_conversations >= 3` | 💫 | fast wobble + aura pulse |
-| `tool` | any conversation `status == "tool_calling"` | rotating 🔧 | tilting |
-| `waiting` | any conversation `status == "waiting_input"` | ❓ | hopping + aura pulse |
-| `working` | `active_conversations >= 1` | ✨ | bounce + green aura/glow |
-| `idle` | otherwise | — | slow float + `z Z` |
+| Behavior | Condition from `MonitorState` | Badge | Custom-image fallback motion / visual | Built-in DeepSeek animation (dsh-pet) |
+|----------|------------------------------|-------|----------------------------------------|---------------------------------------|
+| `disconnected` | command failed / `connected == false` | — | grey desaturated, slow sway | 原地小憩沉眠 |
+| `error` | any conversation `status == "error"` | 💢 | red shake + pulsing red aura/glow | 工作状态-垂头叹气冒汗 |
+| `busy` | `active_conversations >= 3` | 💫 | fast wobble + aura pulse | 工作状态-忙碌点按 |
+| `tool` | any conversation `status == "tool_calling"` | rotating 🔧 | tilting | 工作状态-清点归档 |
+| `waiting` | any conversation `status == "waiting_input"` | ❓ | hopping + aura pulse | 工作状态-原地踱步张望 |
+| `working` | `active_conversations >= 1` | ✨ | bounce + green aura/glow | 工作状态-思考冒泡 |
+| `idle` | otherwise | — | slow float + `z Z` | 待机呼吸休闲 |
 
-Hover tooltip shows behavior text, active/total counts, and server URL. Notices (temporary bubble) are used for menu action failures.
+- **Built-in skin `deepseek`**: packaged in `src/assets/skins/deepseek/` as 7 transparent WebM clips plus matching cropped GIF animations (from `PC2005-cloud/dsh-pet`, MIT, attribution in `NOTICE.txt`) and `preview.png`. Its animations already express the state, so CSS transform animations are not stacked on the video; aura/badge/filter still apply. If WebM playback fails (for example missing VP9 decoding support), the pet switches to the matching bundled GIF animation (`fallbackGifs` in `skins.js`), keeping the same state; static `assets/deepseek.webp` remains the final fallback.
+- **Custom skins**: `pet_skin_id` points at a `skins.json` entry; each state displays its uploaded image, falling back in order to `idle`, then any uploaded state image, then the static fallback. Custom static images retain the CSS motion/glow/badge behaviors. Small GIF uploads are preserved; larger/animated rasters are downscaled to ≤512px and encoded as WebP (or PNG).
+- Hover tooltip shows behavior text, active/total counts, and server URL. Notices (temporary bubble) are used for menu action failures.
 
 ## Backend Commands
 
@@ -77,7 +82,10 @@ Config:
 - `monitor_probe_server(server_id?)`: returns `ServerProbe { server_url, server_version, connected, error }`; never errors on connection failure so the settings table can show status.
 
 Pet/window:
-- `pet_show_context_menu`: positions and focuses the `menu` window at the cursor.
+- `pet_show_context_menu`: positions and focuses the `menu` window at the click point (client coordinates/clamped work area).
+- `pet_get_custom_skins() -> Vec<CustomSkin>`: lists custom skins from `skins.json`.
+- `pet_save_custom_skin(skin) -> Vec<CustomSkin>`: validates/normalizes and upserts a custom skin, saves `skins.json`, emits `skins-changed`.
+- `pet_delete_custom_skin(id) -> Vec<CustomSkin>`: removes a custom skin; if active, resets `pet_skin_id` to `deepseek`, emits `skins-changed`.
 - `pet_hide_menu`: hides the `menu` window.
 - `pet_menu_action(action)`: hides the `menu` window and performs `settings` / `logs` / `refresh` / `open_opencode` / `hide` / `quit`.
 - `pet_start_dragging`: starts window drag.
@@ -112,11 +120,14 @@ Logging:
 - Tauri global API enabled via `app.withGlobalTauri: true`; scripts use `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` via shared `tauri.js`.
 - Capability `core:default` on windows `main`, `menu`, `settings`, `logs`.
 - 5-second polling fallback; SSE events filtered by `server_id` and trigger immediate refresh for relevant types.
-- `config-changed` -> reload active server ID, refresh, resubscribe SSE.
-- No inline scripts; static module scripts only so CSP `default-src 'self'` holds.
+- `config-changed` -> reload active server ID + active skin, refresh, resubscribe SSE.
+- `skins-changed` -> reload active skin only so custom skin edits/deletions apply live without reconnecting.
+- No inline scripts; static module scripts only. CSP is `default-src 'self'; img-src 'self' data:; media-src 'self'` (data URLs for user-uploaded skin images; media from bundled WebM files).
 
 ## Settings Window Layout
 
+- Top tabs: **基本设置** and **宠物形象**.
+- 宠物形象 tab: skin cards with radio selector, preview, name, built-in/custom tag and meta text. Built-in `DeepSeek 娘` has no edit button; each custom skin has an **编辑** button on the right. “＋ 新建自定义形象” and “编辑” open a modal with the skin name and 7 upload slots (one per fixed state, with preview/clear); images are read locally, resized when needed, and saved as data URLs via `pet_save_custom_skin`; the modal can delete existing custom skins. Active skin selection is persisted by the global “保存设置” (`pet_skin_id`).
 - Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
 - 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Their placeholders are filled with the actual guessed path from `pet_get_launch_hints` (the plain path), or a “not found” hint when no candidate exists. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
 - Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
