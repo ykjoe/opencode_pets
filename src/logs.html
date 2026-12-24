@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode Pets 日志</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body class="panel-body">
+    <header class="panel-header">
+      <div class="section-head" style="margin-bottom: 0">
+        <h1>OpenCode Pets · 运行日志</h1>
+        <button id="btn-refresh" class="btn small">立即刷新</button>
+      </div>
+      <p class="panel-subtitle">每秒自动刷新，用于排查连接失败等问题；日志中不包含密码。</p>
+    </header>
+
+    <div id="log-path" class="log-path"></div>
+    <pre id="log-content" class="log-content">(暂无日志)</pre>
+
+    <script type="module" src="./logs.js"></script>
+  </body>
+</html>

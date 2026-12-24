@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capability for the main window (core IPC and events)",
-  "windows": ["main"],
+  "description": "Default capability for the pet, settings and logs windows (core IPC and events)",
+  "windows": ["main", "settings", "logs"],
   "permissions": ["core:default"]
 }

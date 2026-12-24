@@ -6,44 +6,46 @@ Repository: `/home/ubuntu/Workspace/opencode_pets`
 
 ## Role
 
-Implement `opencode_monitor` as a read-only client terminal for an already-running OpenCode background server, and connect it to a Tauri desktop frontend that renders an electronic pet driven by monitor state.
+Implement `opencode_monitor` as a read-only client terminal for an already-running OpenCode background server, and connect it to a Tauri desktop frontend that renders a floating electronic pet driven by monitor state.
 
 ## Constraints
 
-- `opencode_monitor` connects only to an already-running OpenCode background server (`opencode service status`). Never start/stop/restart/proxy OpenCode.
+- `opencode_monitor` connects only to an already-running OpenCode background server (runtime state file / `opencode service status` / user-configured profile URL). Never start/stop/restart/proxy OpenCode from the monitor crate or backend.
 - All data via OpenCode API. Never read `~/.local/share/opencode/opencode.db` directly.
-- Single-machine local (`127.0.0.1`) only.
 - Read-only monitoring. Never send control commands to the OpenCode server.
 - Frontend must not bypass Tauri commands to access the OpenCode server directly.
-- Port is dynamic. Never hardcode the OpenCode server port.
+- Auto-discovered port is dynamic. Never hardcode the OpenCode server port.
+- The always-visible UI is the floating pet body only (frameless, transparent, always-on-top window). Do not reintroduce dashboards, headers, backgrounds, or settings controls into the pet page; auxiliary UI belongs in the settings or logs windows opened from the right-click menu.
+- Keep multi-server awareness: config stores a server list with stable IDs; monitoring commands take optional `serverId`, SSE payloads carry `server_id`. Do not collapse config back to a single hardcoded endpoint.
+- Settings are persisted in `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`); never log passwords.
 
 ## Coding Standards
 
 - Rust edition 2024.
 - Public APIs need doc comments (`///`). Complex logic needs inline comments explaining **why**.
 - Error handling: `thiserror` for dedicated error types (e.g. `MonitorError`). No `.unwrap()` / `.expect()` in library code.
-- Logging: `tracing` only. No `println!` debugging in commits.
+- Logging: `tracing` in `opencode_monitor`; `crate::logging` in `src-tauri`. No `println!` debugging in commits.
 - Run `cargo fmt --all` before commit; run `cargo clippy --all-targets -- -D warnings` before build.
-- Tauri command names use `monitor_` prefix (e.g. `monitor_get_state`).
-- Frontend styles self-contained, no external CDN (offline-first).
+- Tauri command names use `monitor_` or `pet_` prefix (`monitor_init`, `pet_open_settings`).
+- Frontend styles self-contained, no external CDN (offline-first); no inline scripts (CSP `default-src 'self'`).
 - Pet animations: CSS / SVG preferred, avoid heavy animation libraries.
 - Commit messages: `<type>: <description>` in Chinese, e.g. `feat(monitor): add server discovery module`.
 
 ## OpenCode Server Interaction
 
-- Discovery: run `opencode service status`, parse the server URL from stdout.
-- Auth: read `"password"` from `~/.config/opencode/service.json`.
-- Fetch: only read conversation list/status via OpenCode v2 API or ACP. HTTP polling first; WebSocket/ACP optional later.
-- Degradation: on network error, auth failure, or server not running, set `connected: false` and show "disconnected". Never crash or block the Tauri main thread.
+- Discovery: read `$XDG_STATE_HOME/opencode/service.json` `url`; fallback to `opencode service status` stdout. A configured server profile with non-empty `url` overrides discovery.
+- Auth: password from selected profile, else read `"password"` from `~/.config/opencode/service.json`.
+- Fetch: only read conversation list/status via OpenCode v2 API. HTTP polling as fallback; SSE (`GET /api/event`) for realtime.
+- Degradation: on network error, auth failure, or server not running, show `disconnected` pet behavior and keep polling. Never crash or block the Tauri main thread.
 
 ## Documentation Consistency (Enforced)
 
 When an implementation change affects **architecture**, the agent must update `ARCHITECTURE.md` and the relevant file under `doc/` in the same change set. Architecture-affecting changes include:
 
-- Adding, removing, or renaming a component (e.g. new sub-module in `opencode_monitor`, new Tauri command).
-- Changing the communication protocol or path between components (e.g. HTTP polling to WebSocket, new Tauri event).
+- Adding, removing, or renaming a component (e.g. new sub-module in `opencode_monitor`, new Tauri command, new window/page).
+- Changing the communication protocol or path between components (e.g. HTTP polling to WebSocket, new Tauri event, native menu IDs).
 - Changing how `opencode_monitor` integrates with the OpenCode server (e.g. new discovery method, new auth mechanism, new API endpoint).
-- Changing the data model boundary (e.g. new field in `Conversation`/`MonitorState`, new direction of data flow).
+- Changing the data model boundary (e.g. new field in `Conversation`/`MonitorState`/`AppConfig`, new direction of data flow).
 - Adding or removing a security boundary or red line.
 
 Non-architecture changes (e.g. fixing a bug inside one function, adjusting CSS colors) do not require document updates, but if unsure, prefer updating the document.

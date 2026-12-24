@@ -7,61 +7,16 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <!-- 背景梅花装饰 -->
-    <div class="bg-plum-blossoms" id="blossoms"></div>
-
-    <div id="app">
-      <header>
-        <h1>🐾 OpenCode Pets</h1>
-        <div id="status" class="status-indicator disconnected">未连接</div>
-      </header>
-
-      <main>
-        <div id="pet" class="pet idle">
-          <div id="pet-face" class="pet-face">😴</div>
-          <div id="pet-mood" class="pet-mood">空闲</div>
-        </div>
-
-        <div class="panel">
-          <h2>📊 对话监控</h2>
-          <div class="stat-row">
-            <span class="stat-label">活跃对话：</span>
-            <span id="stat-active" class="stat-value">0</span>
-          </div>
-          <div class="stat-row">
-            <span class="stat-label">对话总数：</span>
-            <span id="stat-total" class="stat-value">0</span>
-          </div>
-          <div class="stat-row">
-            <span class="stat-label">服务器：</span>
-            <span id="stat-server" class="stat-value">-</span>
-          </div>
-          <button id="btn-refresh" class="btn">刷新状态</button>
-          <div class="hint">右键打开菜单可查看程序日志</div>
-        </div>
-      </main>
+    <!-- 悬浮宠物：窗口透明无边框，只显示宠物本体 -->
+    <div id="pet" class="pet behavior-disconnected" title="">
+      <div class="pet-aura"></div>
+      <div class="pet-shadow"></div>
+      <div id="pet-zzz" class="pet-zzz">z Z</div>
+      <div id="pet-face" class="pet-face">😴</div>
     </div>
 
-    <!-- 右键菜单 -->
-    <div id="context-menu" class="context-menu hidden">
-      <div id="menu-open-logs" class="context-menu-item">📜 打开日志</div>
-      <div id="menu-refresh" class="context-menu-item">🔄 刷新状态</div>
-    </div>
-
-    <!-- 日志面板 -->
-    <div id="log-modal" class="log-modal">
-      <div class="log-dialog">
-        <div class="log-header">
-          <h2>📜 程序日志</h2>
-          <div class="log-actions">
-            <button id="log-refresh" class="btn-small">刷新</button>
-            <button id="log-close" class="btn-small">关闭</button>
-          </div>
-        </div>
-        <div id="log-path" class="log-path"></div>
-        <pre id="log-content" class="log-content">(暂无日志)</pre>
-      </div>
-    </div>
+    <!-- 临时提示气泡（默认隐藏） -->
+    <div id="pet-bubble" class="pet-bubble"></div>
 
     <script type="module" src="./main.js"></script>
   </body>

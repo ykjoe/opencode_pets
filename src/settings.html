@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode Pets 设置</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body class="panel-body">
+    <header class="panel-header">
+      <h1>OpenCode Pets · 设置</h1>
+      <p class="panel-subtitle">
+        配置宠物要监控的 OpenCode 服务器。保存后宠物会自动重新连接；可配置多个服务器，供后续多宠物轮询显示使用。
+      </p>
+    </header>
+
+    <main class="panel-main">
+      <section>
+        <div class="section-head">
+          <h2>OpenCode 服务器</h2>
+          <button id="btn-add" class="btn small">＋ 添加服务器</button>
+        </div>
+        <div id="server-list" class="server-list"></div>
+      </section>
+    </main>
+
+    <footer class="panel-footer">
+      <span id="save-status" class="status-text"></span>
+      <button id="btn-save" class="btn primary">保存设置</button>
+    </footer>
+
+    <script type="module" src="./settings.js"></script>
+  </body>
+</html>

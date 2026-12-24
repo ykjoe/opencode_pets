@@ -1,21 +1,41 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod config;
 mod logging;
+mod menu;
 
 fn main() {
     logging::init();
 
     let result = tauri::Builder::default()
+        .setup(|app| {
+            if let Err(e) = menu::setup_tray(app.handle()) {
+                logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
+            }
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            menu::handle_menu_event(app, event.id().as_ref());
+        })
         .invoke_handler(tauri::generate_handler![
             commands::monitor_init,
             commands::monitor_poll_state,
             commands::monitor_get_conversations,
             commands::monitor_subscribe_events,
             commands::monitor_unsubscribe_events,
+            commands::monitor_get_config,
+            commands::monitor_save_config,
             commands::monitor_log,
             commands::monitor_get_logs,
             commands::monitor_get_log_path,
+            commands::pet_show_context_menu,
+            commands::pet_start_dragging,
+            commands::pet_hide,
+            commands::pet_quit,
+            commands::pet_open_settings,
+            commands::pet_open_logs,
+            commands::pet_open_opencode,
         ])
         .run(tauri::generate_context!());
 

@@ -4,42 +4,52 @@ OpenCode Pets is a Tauri-based desktop electronic pet application for OpenCode. 
 
 Core tenet: `opencode_monitor` is a client terminal, not a manager. It never starts, stops, restarts, or proxies the OpenCode process.
 
+The user-facing product is a **floating pet**, not a normal application window: a small frameless, transparent, always-on-top window showing only the pet body. All controls live in a native right-click menu on the pet (settings, logs, refresh, open OpenCode, hide, quit). A system tray icon restores the pet after it is hidden and provides quit/settings access.
+
 ---
 
 ## 1. Project Structure
 
 ```
 opencode_pets/
-├── Cargo.toml                  # Root crate manifest
+├── Cargo.toml                  # Root crate manifest + workspace
 ├── Cargo.lock
 ├── ARCHITECTURE.md             # This document (system architecture)
 ├── AGENT.md                    # AI agent development constraints
 ├── doc/
-│   ├── design.md               # Data model design (detailed, not architecture)
+│   ├── design.md               # Data model and runtime design (detailed, not architecture)
 │   └── plan.md                 # Milestones and plan (planning, not architecture)
-├── src/main.rs                 # Tauri application entry point
-├── src-tauri/
-│   ├── Cargo.toml              # Tauri backend crate manifest
-│   ├── capabilities/
-│   │   └── default.json        # Main-window capability (core IPC + events)
-│   ├── tauri.conf.json         # Tauri config (withGlobalTauri enabled)
-│   └── src/
-│       ├── main.rs             # Tauri boot, logging init, command registration
-│       ├── commands.rs         # Thin Tauri command wrappers over opencode_monitor
-│       └── logging.rs          # In-memory + file log sink for diagnostics
 ├── crates/
-│   └── opencode_monitor/       # Core monitoring crate
+│   └── opencode_monitor/       # Core monitoring crate (read-only client)
 │       ├── Cargo.toml
 │       └── src/
 │           ├── lib.rs          # Public API re-exports
-│           ├── discovery.rs    # Server discovery via `opencode service status`
+│           ├── discovery.rs    # Server discovery via runtime state file + CLI fallback
 │           ├── auth.rs         # Auth credential handling from service.json
 │           ├── client.rs       # HTTP + SSE client to OpenCode server
+│           ├── error.rs        # MonitorError
 │           └── model.rs        # Conversation / MonitorState data models
-└── src/                        # Web frontend
-    ├── index.html
-    ├── style.css
-    └── main.js
+├── src-tauri/
+│   ├── Cargo.toml              # Tauri backend crate manifest (tray-icon + image-png features)
+│   ├── capabilities/
+│   │   └── default.json        # Capability for main/settings/logs windows (core IPC + events)
+│   ├── tauri.conf.json         # Transparent frameless always-on-top pet window config
+│   └── src/
+│       ├── main.rs             # Tauri boot, tray setup, global menu event dispatch, command registration
+│       ├── commands.rs         # Tauri commands over opencode_monitor + window/opener helpers
+│       ├── config.rs           # Persistent server-list configuration (AppConfig, ServerProfile)
+│       ├── menu.rs             # Native right-click popup menu, system tray, menu event handling
+│       └── logging.rs          # In-memory + file log sink for diagnostics
+└── src/                        # Web frontend (offline-first static files)
+    ├── index.html              # Floating pet page (pet body + hidden notice bubble)
+    ├── style.css               # Pet styles, mood animations, transparent page background
+    ├── main.js                 # Pet logic: monitor polling/SSE, behavior mapping, drag, right-click menu
+    ├── tauri.js                # Shared Tauri global API lookup helper
+    ├── settings.html           # Settings window markup
+    ├── settings.js             # Server-list editor logic
+    ├── logs.html               # Log viewer window markup
+    ├── logs.js                 # Live log viewer logic
+    └── panel.css               # Shared styles for settings and logs windows
 ```
 
 ---
@@ -48,16 +58,32 @@ opencode_pets/
 
 ```mermaid
 flowchart TD
-    User[User] <-->|Interaction| Frontend[Tauri Web Frontend<br/>Electronic Pet UI]
-    Frontend <-->|Tauri IPC<br/>commands / events| Backend[Tauri Rust Backend]
+    User[User] <-->|Drag / right-click / hover| PetWin[Floating Pet Window<br/>frameless, transparent, always-on-top]
+    User <-->|Tray icon| Tray[System Tray]
+    User <-->|Edit servers| SettingsWin[Settings Window]
+    User <-->|Read live logs| LogsWin[Logs Window]
+
+    PetWin <-->|Tauri IPC<br/>commands / events| Backend[Tauri Rust Backend]
+    SettingsWin <-->|Tauri IPC<br/>config commands| Backend
+    LogsWin <-->|Tauri IPC<br/>log commands| Backend
+
     Backend <-->|Rust function call| Monitor[opencode_monitor crate<br/>Rust core]
-    Monitor <-->|HTTP + SSE<br/>local 127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
+    Backend <-->|read/write| ConfigFile[(~/.config/opencode-pets/<br/>config.json)]
+    Backend -->|native popup menu / tray menu| Menu[menu.rs]
+    Backend -->|spawn default browser| Browser[OpenCode Web UI]
+    Monitor <-->|HTTP + SSE<br/>127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
 
     subgraph ClientSide [OpenCode Pets Client]
         User
-        Frontend
+        PetWin
+        SettingsWin
+        LogsWin
+        Tray
+        Menu
         Backend
         Monitor
+        ConfigFile
+        Browser
     end
 
     subgraph ServerSide [OpenCode 2.x Background Service]
@@ -68,7 +94,7 @@ flowchart TD
     style ServerSide fill:#fff3e0,stroke:#e65100,stroke-width:2px
 ```
 
-Data flows from the user through the Tauri frontend and backend into `opencode_monitor`, which talks read-only to the already-running OpenCode background server on `127.0.0.1` via a dynamically assigned port.
+Data flows from the user through the floating pet UI and Tauri backend into `opencode_monitor`, which talks read-only to the already-running OpenCode background server on `127.0.0.1` via a dynamically assigned port or a user-configured local URL. The pet's behavior reacts to the returned state; no dashboard or persistent background UI is rendered.
 
 ---
 
@@ -84,76 +110,103 @@ Data flows from the user through the Tauri frontend and backend into `opencode_m
 - `discovery.rs` — Automatically finds the server URL without any hardcoded port. First reads OpenCode's runtime state file `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), which OpenCode writes with `url`, `pid`, `version` fields. If that file is missing or invalid, falls back to executing `opencode service status` and parsing the URL from stdout (e.g. `http://127.0.0.1:49374`).
 - `auth.rs` — Reads the `"password"` field from `~/.config/opencode/service.json`. Requests use HTTP Basic Auth with username `opencode` and that password.
 - `client.rs` — `reqwest` blocking client that fetches conversation list/active state over HTTP and consumes the `GET /api/event` Server-Sent Events stream for real-time `ServerEvent` delivery.
+- `error.rs` — `MonitorError` variants for discovery, auth, HTTP, JSON, server, and model failures.
 - `model.rs` — Defines `Conversation`, `ConversationStatus`, `MonitorState` data structures. Detailed schema is in `doc/design.md`.
 
-**Inputs:** OpenCode server URL (discovered), auth password (from service.json).
+**Inputs:** OpenCode server URL (auto-discovered or supplied by the Tauri backend from user config), auth password.
 **Outputs:** `MonitorState` struct, `Vec<Conversation>`, connection status.
 
 ### 3.2. Tauri backend
 
 **Location:** `src-tauri/src/`
 
-**Responsibility:** Hosts the desktop window, registers Tauri commands, and calls into `opencode_monitor`. Acts as the bridge between the Rust monitoring core and the Web frontend.
+**Responsibility:** Hosts the pet, settings, and logs webview windows plus the system tray; resolves which server profile to use; registers Tauri commands; builds native menus; calls into `opencode_monitor`; persists configuration; and opens the OpenCode web UI in the default browser on explicit user request. Acts as the bridge between the Rust monitoring core and the Web frontends.
 
 **Files:**
-- `main.rs` — Tauri application boot, logging initialization, command registration.
-- `commands.rs` — Thin wrapper functions that call `opencode_monitor` and return data to the frontend. Command names use `monitor_` prefix: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`. Each connection step is logged for diagnosis.
-- `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated polling errors. Never logs secrets.
-- `capabilities/default.json` — Main-window capability granting `core:default` so frontend `invoke`/`listen` work.
-- `tauri.conf.json` — Enables `app.withGlobalTauri` so the frontend can use `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` without any CDN.
+- `main.rs` — Tauri application boot, logging initialization, tray initialization, global menu-event dispatch (`on_menu_event`), command registration.
+- `commands.rs` — Tauri commands. Monitoring commands accept an optional `server_id` (camelCase arg `serverId`) so one process can address multiple configured servers:
+  - `monitor_init`, `monitor_poll_state`, `monitor_get_conversations` — resolve connection (configured URL/password or auto discovery), poll state.
+  - `monitor_subscribe_events`, `monitor_unsubscribe_events` — SSE background thread with a generation counter; each subscription gets a new generation, stale threads stop emitting. Events are emitted app-wide as `monitor-event` with payload `{ server_id, event }`.
+  - `monitor_get_config`, `monitor_save_config` — read/write `AppConfig`; saving emits `config-changed` so the pet reconnects and re-subscribes.
+  - `monitor_log`, `monitor_get_logs`, `monitor_get_log_path` — frontend-to-backend logging and log viewer support.
+  - `pet_show_context_menu`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode` — pet window lifecycle and actions. Sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`); reopening an existing window shows and focuses it.
+  - Connection resolution: if the selected `ServerProfile` has a non-empty `url` it is used (validated `http(s)://`), otherwise `discover_server()` runs; if it has a non-empty `password` it is used, otherwise `~/.config/opencode/service.json` is read. `server_id = None` means auto-discovery mode.
+- `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. Detailed schema is in `doc/design.md`.
+- `menu.rs` — Native right-click popup menu and system tray:
+  - Pet context menu items: `设置…` (`pet.settings`), `查看日志` (`pet.logs`), `刷新状态` (`pet.refresh` → emits `pet-refresh`), `打开 OpenCode` (`pet.open_opencode`), `隐藏宠物` (`pet.hide`), `退出` (`pet.quit`).
+  - Tray icon (`pet-tray`, embedded `icons/icon.png`): left click shows/focuses the pet window; tray menu has `显示宠物`, `设置…`, `退出`, so a hidden pet can always be restored.
+  - `handle_menu_event` dispatches all menu/tray item IDs; errors are logged and surfaced to the pet as a `pet-notice` toast.
+- `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated errors. Never logs secrets.
+- `capabilities/default.json` — Grants `core:default` to the `main`, `settings`, and `logs` windows so frontend `invoke`/`listen` work.
+- `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable; `withGlobalTauri: true`; CSP `default-src 'self'`.
 
-**Inputs:** Tauri commands from frontend.
-**Outputs:** `MonitorState`, conversation list, connection status events.
+**Inputs:** Tauri commands from frontends, native menu/tray events, config file on disk.
+**Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`), native menus, sub-windows, browser launch.
 
-### 3.3. Web frontend
+### 3.3. Web frontends
 
-**Location:** `src/` (Tauri frontend directory)
+**Location:** `src/`
 
-**Responsibility:** Renders the electronic pet UI and the OpenCode monitoring dashboard. Communicates with the backend exclusively through Tauri commands and events. Never accesses the OpenCode server directly.
+**Responsibility:** Renders the floating pet and its auxiliary windows. Communicates with the backend exclusively through Tauri commands and events. Never accesses the OpenCode server directly. Fully offline: no CDN, no inline scripts (CSP-safe).
 
-**Files:**
-- `index.html` — Entry HTML, including right-click menu and log panel markup.
-- `style.css` — Self-contained styles, no external CDN (offline-first).
-- `main.js` — Frontend logic, Tauri invoke/listen calls, pet animation rendering, background blossom generation (CSP-safe, no inline script), SSE event handling, 5-second polling fallback, right-click context menu, and live log viewer.
+**Floating pet (`index.html`, `style.css`, `main.js`):**
+- The page background is fully transparent; only the pet body (emoji face + aura + shadow + optional `z Z`) is visible. No panels, headers, status bar, or decorative background.
+- Behavior mapping from `MonitorState` (`behaviorForState`):
+  - `disconnected` — 😢 grey droop/sway; shown when no server is reachable.
+  - `error` — 😰 red shake + pulsing aura when any conversation status is `error`.
+  - `busy` — 😵‍💫 fast wobble when `active_conversations >= 3`.
+  - `tool` — 🛠️ tilting when any conversation status is `tool_calling`.
+  - `waiting` — 🥺 hopping when any conversation status is `waiting_input`.
+  - `working` — 😺 bouncy green aura when `active_conversations >= 1`.
+  - `idle` — 😴 slow float with floating `z Z`.
+- Hover tooltip (`title`) shows behavior text, active/total counts, and server URL; otherwise no text is displayed.
+- Left mouse button drags the window (`pet_start_dragging` → `window.start_dragging()`), with a short squash animation on press.
+- Right-click prevents the web context menu and invokes `pet_show_context_menu`, which pops the native menu at the cursor (native menu is not clipped by the small transparent window).
+- Listens for `monitor-event` (filtered by `server_id`), `pet-refresh`, `pet-notice` (temporary bubble), and `config-changed` (reload config → refresh → resubscribe SSE).
+- Initializes by loading the active server ID from config, refreshing state, subscribing to SSE, and starting a 5-second polling fallback timer.
+- `tauri.js` centralizes lookup of `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen`.
 
-**Inputs:** Tauri command responses, Tauri events from backend.
-**Outputs:** Tauri commands (read-only requests), UI rendering.
+**Settings window (`settings.html`, `settings.js`):**
+- Opened from the pet right-click menu or tray (`settings.html`, label `settings`), normal decorated resizable window.
+- Shows a built-in “自动发现本地 OpenCode（推荐）” radio option (maps to `active_server_id = null`) plus user-defined server cards. Each card edits name, URL (blank = auto discovery), password (blank = read `~/.config/opencode/service.json`), can be selected as the active server (radio), added, or deleted.
+- “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves and emits `config-changed`, so the pet reconnects without restart.
+
+**Logs window (`logs.html`, `logs.js`):**
+- Opened from `查看日志` (`logs.html`, label `logs`), normal decorated window. Shows log file path and live in-memory logs, refreshing every second, with a manual refresh button.
 
 ### 3.4. OpenCode background server
 
 **Location:** External system, already running on the local machine.
 
-**Responsibility:** Provides conversation list, active-session state, server info, and SSE events via its v2 HTTP API. Discovered via `opencode service status`. Authenticated via HTTP Basic Auth using the password in `~/.config/opencode/service.json`.
+**Responsibility:** Provides conversation list, active-session state, server info, SSE events, and the web UI via its v2 HTTP API. Auto-discovered via the runtime state file / `opencode service status`, or addressed by a user-configured local URL. Authenticated via HTTP Basic Auth using the configured password or the password in `~/.config/opencode/service.json`.
 
-**Inputs:** Authenticated HTTP/WebSocket requests from `opencode_monitor`.
-**Outputs:** Conversation data, status updates.
+**Inputs:** Authenticated HTTP requests from `opencode_monitor`; browser navigation from the user-initiated “打开 OpenCode” action.
+**Outputs:** Conversation data, status updates, SSE events, web UI.
 
 ---
 
 ## 4. Integration with OpenCode Server
 
-### 4.1 Service Discovery
+### 4.1 Service Discovery and Configured Servers
 
-OpenCode provides two local discovery mechanisms, both used by `discovery.rs`:
+Server addressing has two modes:
 
-1. **Runtime state file (primary)** — `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), written by the `opencode serve --service` process, contains the live `url`, `pid`, `version`, and `id`. Reading it requires no subprocess and follows the dynamic port immediately.
-2. **CLI status command (fallback)** — `opencode service status` prints the server URL to stdout (e.g. `http://127.0.0.1:49374`).
-
-The port is dynamically assigned by OpenCode and must not be hardcoded in any source file.
+1. **Auto-discovery (`server_id = None`)** — `discovery.rs` first reads OpenCode's runtime state file `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`), written by the `opencode serve --service` process, containing the live `url`, `pid`, `version`, and `id`. If that file is missing or invalid, it falls back to `opencode service status` and parses the URL from stdout (e.g. `http://127.0.0.1:49374`). The port is dynamically assigned by OpenCode and must not be hardcoded in any source file.
+2. **Configured profile (`server_id = Some(id)`)** — the `ServerProfile` stored in `~/.config/opencode-pets/config.json`. A non-empty `url` is used directly; a blank `url` still uses auto-discovery. A non-empty `password` is used directly; a blank `password` falls back to `~/.config/opencode/service.json`.
 
 ### 4.2 Authentication
 
-Read the `"password"` field from `~/.config/opencode/service.json`. Requests send `Authorization: Basic base64("opencode:<password>")`.
+Passwords come from the selected profile or, when left blank, the `"password"` field in `~/.config/opencode/service.json`. Requests send `Authorization: Basic base64("opencode:<password>")`.
 
 ### 4.3 Data Fetching
 
 Only read conversation list and status via the OpenCode v2 API (no plugin required):
 1. **HTTP polling** — `GET /api/info` (server version), `GET /api/session` (sessions list), `GET /api/session/active` (running session map). Used for initial state and as a 5-second fallback.
-2. **SSE real-time stream** — `GET /api/event`, consumed in a dedicated background thread on the Tauri backend. Each parsed `ServerEvent` is emitted to the frontend as the `monitor-event` Tauri event; the thread reconnects every 5 seconds if the stream ends or fails.
+2. **SSE real-time stream** — `GET /api/event`, consumed in a dedicated background thread on the Tauri backend. Each parsed `ServerEvent` is emitted to the frontend as the `monitor-event` Tauri event with `{ server_id, event }`; the thread reconnects every 5 seconds if the stream ends or fails. Re-subscribing increments a generation counter so stale threads stop emitting.
 
 ### 4.4 Degradation
 
-On network error, authentication failure, or server not running: degrade gracefully. Set `connected: false`, return empty conversation list, and let the frontend show "disconnected". Never crash or block the Tauri main thread.
+On network error, authentication failure, or server not running: degrade gracefully. Return an error from the command, set pet behavior to `disconnected`, and continue polling. Never crash or block the Tauri main thread. Connection steps and failures are written to the log file and visible in the logs window.
 
 ---
 
@@ -163,8 +216,11 @@ On network error, authentication failure, or server not running: degrade gracefu
 |------|-----------|-------|
 | `opencode_monitor` sub-modules | Rust function calls | Same crate, direct module calls |
 | Tauri backend ↔ `opencode_monitor` | Rust function calls | `commands.rs` calls crate functions |
-| Tauri backend ↔ Web frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`; Events: `monitor-event` (SSE passthrough) |
-| Frontend ↔ runtime diagnostics | Tauri IPC | Frontend errors go through `monitor_log`; right-click menu opens a log viewer backed by `monitor_get_logs`/`monitor_get_log_path` |
+| Tauri backend ↔ pet frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_get_config`, `monitor_save_config`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`, `pet_show_context_menu`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`; Events: `monitor-event`, `pet-refresh`, `pet-notice`, `config-changed` |
+| Tauri backend ↔ settings/logs frontends | Tauri IPC (invoke) | Settings: `monitor_get_config`, `monitor_save_config`; Logs: `monitor_get_logs`, `monitor_get_log_path` |
+| Native menu/tray ↔ backend | Tauri menu events | Single global handler in `main.rs` dispatches IDs defined in `menu.rs` |
+| Backend ↔ config file | Filesystem JSON | `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`) |
+| Backend ↔ OpenCode web UI | System browser launch | User-initiated `打开 OpenCode` only; opens resolved server URL with Basic Auth userinfo |
 
 ---
 
@@ -174,20 +230,32 @@ Detailed data model is defined in `doc/design.md`. Summary:
 
 - **`Conversation`**: id, title, status, last_message_at, message_count, token_count.
 - **`MonitorState`**: connected, server_url, server_version, active_conversations, total_conversations, conversations, updated_at.
-- **`PetState`** (frontend-maintained): mood, animation, conversation_sync — derived from `MonitorState`.
+- **`ServerProfile`**: id, name, url (blank = auto-discover), password (blank = service.json).
+- **`AppConfig`**: servers (`Vec<ServerProfile>`), active_server_id (`Option<String>`, `None` = auto-discover).
+- **`PetBehavior`** (frontend-derived): `disconnected | error | busy | tool | waiting | working | idle` — derived from `MonitorState`.
+
+### Extension Direction: Single Floating Window, Multiple Pets
+
+The current UI shows one pet driven by the active server profile. The data layer is already prepared for a future multi-pet layout:
+
+- Configuration holds an ordered `servers` list with stable `id`s; each server's connection can be addressed independently by `server_id`.
+- All monitoring commands accept an optional `serverId`; SSE events carry `server_id` so the frontend can route pushes to the right pet.
+- Evaluating multiple servers will require resolving each configured profile in parallel and binding one pet instance/poll loop per server. That is intentionally not implemented yet; when implemented, `active_server_id` becomes the “primary/first pet” selection (or is replaced by an ordered pet list) and the pet layout must be re-planned in `doc/design.md`.
 
 ---
 
 ## 7. Security & Boundaries
 
 - **Read-only monitoring**: `opencode_monitor` only reads conversation state. Never sends control commands to the OpenCode server.
-- **No server management**: Never starts, stops, restarts, or proxies the OpenCode process.
+- **No server management**: Never starts, stops, restarts, or proxies the OpenCode process. `打开 OpenCode` only launches the system default browser to the existing server's web UI on explicit user action; the Tauri backend itself never spawns `opencode`.
 - **No direct database access**: Never reads `~/.local/share/opencode/opencode.db`; all data comes via the OpenCode API.
-- **Local-only**: Connections limited to `127.0.0.1`. No remote machines.
-- **No secret logging**: Runtime logs never contain the authentication password.
+- **Local-only**: Auto-discovery connects only to local addresses. User-configured profiles are intended for local OpenCode servers; the backend validates `http(s)://` but otherwise treats the URL as user-supplied.
+- **No secret logging**: Runtime logs never contain the authentication password. The browser URL embedding the password for `打开 OpenCode` is never logged.
+- **Credential storage**: The password field in `~/.config/opencode-pets/config.json` is stored in plain text (best-effort `0600` on Unix). Leaving it blank is recommended so credentials stay in `~/.config/opencode/service.json`.
+- **CSP**: `default-src 'self'`; all scripts are local module files, no CDN or inline scripts.
 
 ---
 
 ## 8. Documentation Consistency
 
-`ARCHITECTURE.md` describes system architecture. `doc/design.md` describes data models. `doc/plan.md` describes milestones. When an implementation change affects architecture (new component, changed communication protocol, changed OpenCode integration, changed data model boundary), `ARCHITECTURE.md` and the relevant `doc/` file must be updated together. This is enforced in `AGENT.md`.
+`ARCHITECTURE.md` describes system architecture. `doc/design.md` describes data models and runtime details. `doc/plan.md` describes milestones. When an implementation change affects architecture (new component, changed communication protocol, changed OpenCode integration, changed data model boundary), `ARCHITECTURE.md` and the relevant `doc/` file must be updated together. This is enforced in `AGENT.md`.
