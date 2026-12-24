@@ -723,6 +723,10 @@ body.panel-body {
   align-items: stretch;
 }
 
+.state-actions:empty {
+  display: none;
+}
+
 .state-upload-btn {
   position: relative;
   display: inline-flex;

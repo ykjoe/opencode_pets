@@ -68,6 +68,7 @@ let probing = false;
 // 自定义形象编辑界面状态
 let editorSkinId = null;
 let editorImages = {};
+let editorReadonly = false;
 
 function setStatus(message, kind) {
   statusEl.textContent = message || '';
@@ -224,7 +225,9 @@ function renderSkins() {
         ? '固定状态机 · 7 个状态动画'
         : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个状态`;
       const actions = skin.builtin
-        ? ''
+        ? `<div class="skin-actions">
+             <button class="btn small" type="button" data-skin-action="preview" data-skin-id="${escapeHtml(skin.id)}">查看</button>
+           </div>`
         : `<div class="skin-actions">
              <button class="btn small" type="button" data-skin-action="edit" data-skin-id="${escapeHtml(skin.id)}">编辑</button>
            </div>`;
@@ -256,54 +259,74 @@ function renderSkins() {
 }
 
 function renderEditorStates() {
+  const isBuiltin = editorSkinId === BUILTIN_SKIN_ID;
+  const readonly = editorReadonly || isBuiltin;
   skinStateGridEl.innerHTML = SKIN_STATES.map((st) => {
-    const data = editorImages[st.id] || '';
-    const preview = data
-      ? `<img class="state-preview-img" src="${escapeHtml(data)}" alt="" />`
-      : '<span class="state-preview-empty">未上传</span>';
-    const clearBtn = data
+    let preview = '';
+    let data = '';
+    if (isBuiltin) {
+      // 内置形象只读预览：展示打包的 GIF 动画（WebM 无法播放时的回退素材，同为本地资源）
+      const gifSrc = BUILTIN_SKIN.fallbackGifs?.[st.id] || BUILTIN_SKIN.assets?.[st.id];
+      preview = gifSrc
+        ? `<img class="state-preview-img" src="${escapeHtml(gifSrc)}" alt="" />`
+        : '<span class="state-preview-empty">无预览</span>';
+    } else {
+      data = editorImages[st.id] || '';
+      preview = data
+        ? `<img class="state-preview-img" src="${escapeHtml(data)}" alt="" />`
+        : '<span class="state-preview-empty">未上传</span>';
+    }
+    const clearBtn = !readonly && data
       ? `<button class="btn small" type="button" data-state-clear="${st.id}">清除</button>`
       : '';
+    const uploadBtn = !readonly
+      ? `<label class="btn small state-upload-btn">
+           选择图片
+           <input
+             type="file"
+             accept="image/png,image/jpeg,image/webp,image/gif"
+             data-state-upload="${st.id}"
+             hidden
+           />
+         </label>`
+      : '';
     return `
-      <div class="skin-state-card${data ? ' has-image' : ''}" data-state="${st.id}">
+      <div class="skin-state-card${!readonly && data ? ' has-image' : ''}" data-state="${st.id}">
         <div class="state-preview">${preview}</div>
         <div class="state-info">
           <div class="option-title">${escapeHtml(st.label)}</div>
           <div class="option-desc">${escapeHtml(st.desc)}</div>
         </div>
-        <div class="state-actions">
-          <label class="btn small state-upload-btn">
-            选择图片
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              data-state-upload="${st.id}"
-              hidden
-            />
-          </label>
-          ${clearBtn}
-        </div>
+        <div class="state-actions">${uploadBtn}${clearBtn}</div>
       </div>
     `;
   }).join('');
 }
 
-function openSkinEditor(skin) {
+function openSkinEditor(skin, { readonly = false } = {}) {
   editorSkinId = skin?.id || null;
+  editorReadonly = readonly;
   editorImages = { ...(skin?.images || {}) };
-  skinEditorTitleEl.textContent = skin ? '编辑宠物形象' : '新建自定义形象';
+  skinEditorTitleEl.textContent = readonly
+    ? `查看形象 · ${escapeHtml(skin?.name || '')}`
+    : skin ? '编辑宠物形象' : '新建自定义形象';
   skinNameInputEl.value = skin?.name || '我的形象';
-  skinEditorDeleteBtn.hidden = !skin;
+  skinNameInputEl.disabled = readonly;
+  skinEditorDeleteBtn.hidden = readonly || !skin;
+  skinEditorSaveBtn.hidden = readonly;
   setEditorStatus('', '');
   renderEditorStates();
   skinEditorEl.hidden = false;
-  skinNameInputEl.focus();
-  skinNameInputEl.select();
+  if (!readonly) {
+    skinNameInputEl.focus();
+    skinNameInputEl.select();
+  }
 }
 
 function closeSkinEditor() {
   skinEditorEl.hidden = true;
   editorSkinId = null;
+  editorReadonly = false;
   editorImages = {};
   setEditorStatus('', '');
 }
@@ -568,10 +591,21 @@ skinListEl.addEventListener('change', (e) => {
 });
 
 skinListEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-skin-action="edit"]');
+  const btn = e.target.closest('[data-skin-action]');
   if (!btn) return;
-  const skin = customSkins.find((entry) => entry.id === btn.dataset.skinId);
-  if (skin) openSkinEditor(skin);
+  const action = btn.dataset.skinAction;
+  const skinId = btn.dataset.skinId;
+  if (action === 'preview') {
+    // 内置形象只读预览；自定义形象若走 preview 也进入只读模式
+    const skin =
+      skinId === BUILTIN_SKIN_ID
+        ? BUILTIN_SKIN
+        : customSkins.find((entry) => entry.id === skinId);
+    if (skin) openSkinEditor(skin, { readonly: true });
+  } else if (action === 'edit') {
+    const skin = customSkins.find((entry) => entry.id === btn.dataset.skinId);
+    if (skin) openSkinEditor(skin);
+  }
 });
 
 skinStateGridEl.addEventListener('change', async (e) => {
