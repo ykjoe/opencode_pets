@@ -67,6 +67,12 @@ pub struct AppConfig {
     /// 菜单、设置、日志等界面窗口的主题偏好。
     #[serde(default)]
     pub theme: ThemePreference,
+    /// OpenCode Desktop 可执行文件路径（可填安装目录）；留空时自动查找常见安装位置。
+    #[serde(default)]
+    pub opencode_desktop_path: String,
+    /// OpenCode CLI 可执行文件路径（可填命令名或完整路径）；留空时自动查找。
+    #[serde(default)]
+    pub opencode_cli_path: String,
 }
 
 impl Default for AppConfig {
@@ -76,6 +82,8 @@ impl Default for AppConfig {
             active_server_id: None,
             always_on_top: true,
             theme: ThemePreference::System,
+            opencode_desktop_path: String::new(),
+            opencode_cli_path: String::new(),
         }
     }
 }
@@ -165,6 +173,8 @@ pub fn normalize_config(mut config: AppConfig) -> Result<AppConfig, String> {
         config.active_server_id = None;
     }
 
+    config.opencode_desktop_path = config.opencode_desktop_path.trim().to_string();
+    config.opencode_cli_path = config.opencode_cli_path.trim().to_string();
     config.servers = servers;
     Ok(config)
 }
@@ -212,15 +222,6 @@ pub fn find_server<'a>(
 ) -> Option<&'a ServerProfile> {
     let id = server_id?;
     config.servers.iter().find(|s| s.id == id)
-}
-
-/// 当前配置指向的服务器 ID（不存在时回退为 `None` 自动发现）。
-pub fn effective_active_server_id(config: &AppConfig) -> Option<String> {
-    config
-        .active_server_id
-        .as_deref()
-        .filter(|id| config.servers.iter().any(|s| s.id == *id))
-        .map(|s| s.to_string())
 }
 
 #[cfg(test)]
@@ -284,6 +285,20 @@ mod tests {
             serde_json::from_str(r#"{"servers":[],"active_server_id":null}"#).unwrap();
         assert!(cfg.always_on_top);
         assert_eq!(cfg.theme, ThemePreference::System);
+        assert!(cfg.opencode_desktop_path.is_empty());
+        assert!(cfg.opencode_cli_path.is_empty());
+    }
+
+    #[test]
+    fn normalize_trims_opencode_executable_paths() {
+        let cfg = AppConfig {
+            opencode_desktop_path: "  /opt/opencode-desktop  ".to_string(),
+            opencode_cli_path: " /usr/local/bin/opencode ".to_string(),
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.opencode_desktop_path, "/opt/opencode-desktop");
+        assert_eq!(normalized.opencode_cli_path, "/usr/local/bin/opencode");
     }
 
     #[test]
@@ -304,6 +319,5 @@ mod tests {
         );
         assert!(find_server(&cfg, None).is_none());
         assert!(find_server(&cfg, Some("other")).is_none());
-        assert_eq!(effective_active_server_id(&cfg), Some("srv-1".to_string()));
     }
 }

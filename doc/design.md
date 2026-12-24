@@ -19,12 +19,15 @@
     ],
     "active_server_id": null,
     "always_on_top": true,
-    "theme": "system"
+    "theme": "system",
+    "opencode_desktop_path": "",
+    "opencode_cli_path": ""
   }
   ```
 - `active_server_id = null` (or referencing a deleted server) means the auto-discovered local OpenCode is selected.
 - `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save.
 - `theme` is `system | light | dark` (default `system`); applied via CSS `data-theme` on menu/settings/logs pages and `window.set_theme` for native decorations.
+- `opencode_desktop_path` / `opencode_cli_path` are trimmed; blank means auto-guess on `打开 OpenCode`. Desktop path may be an executable, an install directory, or a `.app` bundle / Windows shortcut; CLI path may be a full path or a command name resolved through `PATH`.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
 - `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`.
 
@@ -46,17 +49,17 @@
 
 ## Pet Behavior Mapping
 
-The pet is an inline-SVG fat blue whale (“大肥鱼”, self-contained, offline). The state machine stays mutually exclusive: exactly one `behavior-*` class is applied, switching SVG eyes/mouth, badge, aura and animation.
+The pet is the stylized “大肥鱼” DeepSeek 娘 fan-art character (blue long hair, whale fin ears and tail, dark-blue/white maid dress) bundled locally as `src/assets/deepseek.webp` (source: `https://xn--pssy23gqgbz2d718b.com/assets/portraits/deepseek.webp`, resized to 450×800 WebP for offline use). The state machine stays mutually exclusive: exactly one `behavior-*` class is applied, switching character animation, glow/aura, badge and filter.
 
-| Behavior | Condition from `MonitorState` | SVG expression / badge | Motion |
-|----------|------------------------------|------------------------|--------|
-| `disconnected` | command failed / `connected == false` | sad eyes + sad mouth, grey | grey droop/sway |
-| `error` | any conversation `status == "error"` | X eyes + sad mouth, 💢 | red shake + pulsing aura |
-| `busy` | `active_conversations >= 3` | spinning pupils + open mouth, 💫 | fast wobble + aura pulse |
-| `tool` | any conversation `status == "tool_calling"` | normal eyes + smile, rotating 🔧 | tilting |
-| `waiting` | any conversation `status == "waiting_input"` | normal eyes + open mouth, ❓ | hopping + aura pulse |
-| `working` | `active_conversations >= 1` | normal eyes + smile, ✨, spraying spout, waving fin | bounce + green aura |
-| `idle` | otherwise | closed sleepy eyes + small mouth | slow float + `z Z` |
+| Behavior | Condition from `MonitorState` | Badge | Motion / visual |
+|----------|------------------------------|-------|-----------------|
+| `disconnected` | command failed / `connected == false` | — | grey desaturated, slow sway |
+| `error` | any conversation `status == "error"` | 💢 | red shake + pulsing red aura/glow |
+| `busy` | `active_conversations >= 3` | 💫 | fast wobble + aura pulse |
+| `tool` | any conversation `status == "tool_calling"` | rotating 🔧 | tilting |
+| `waiting` | any conversation `status == "waiting_input"` | ❓ | hopping + aura pulse |
+| `working` | `active_conversations >= 1` | ✨ | bounce + green aura/glow |
+| `idle` | otherwise | — | slow float + `z Z` |
 
 Hover tooltip shows behavior text, active/total counts, and server URL. Notices (temporary bubble) are used for menu action failures.
 
@@ -80,7 +83,11 @@ Pet/window:
 - `pet_start_dragging`: starts window drag.
 - `pet_hide`, `pet_quit`.
 - `pet_open_settings`, `pet_open_logs`: show/focus or lazily create `settings`/`logs` windows on a separate thread (avoids Windows WebView2 sync-command deadlock).
-- `pet_open_opencode`: resolves current server and opens its web UI in the default browser with Basic Auth userinfo (never logged).
+- `pet_open_opencode`: launches OpenCode client: Desktop first (configured `opencode_desktop_path`, else guessed), then CLI in a new terminal window (configured `opencode_cli_path`, else guessed); returns error only if both fail. Does not depend on the monitored server being reachable and does not open a browser.
+  - Desktop guesses: Windows `%LOCALAPPDATA%\\Programs\\ai.opencode.desktop\\opencode-desktop.exe` and similar Program Files/`opencode-desktop` paths; macOS `/Applications/OpenCode.app`; Linux `opencode-desktop` in PATH plus common dirs; WSL scans `/mnt/c/Users/*/AppData/Local/Programs/...`.
+  - CLI guesses: `~/.opencode/bin/opencode`, `~/.local/bin/opencode`, `~/.bun/bin/opencode`, `/usr/local/bin/opencode`, `/usr/bin/opencode`, PATH; Windows `%USERPROFILE%\\.opencode\\bin\\opencode.exe`, `%APPDATA%\\npm\\opencode.cmd`, PATH with PATHEXT.
+  - Terminal launch: Linux uses `$TERMINAL`, then `x-terminal-emulator`, `gnome-terminal`, `kgx`, `konsole`, `xfce4-terminal`, `mate-terminal`, `lxterminal`, `alacritty`, `kitty`, `wezterm`, `xterm`; macOS uses `osascript` Terminal; Windows uses `cmd /C start … cmd /K` to open a console window running the CLI.
+  - Logs record Desktop attempt failure (WARN) and final both-failed error (ERROR, menu also shows `pet-notice`).
 
 Logging:
 - `monitor_log` / `monitor_get_logs` / `monitor_get_log_path`: frontend-to-backend logging and log viewer support.
@@ -110,6 +117,7 @@ Logging:
 ## Settings Window Layout
 
 - Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
+- 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
 - Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
 - Save persists all fields; settings re-renders from normalized backend response and re-probes local discovery.
 

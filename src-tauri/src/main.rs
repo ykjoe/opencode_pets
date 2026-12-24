@@ -2,6 +2,7 @@
 
 mod commands;
 mod config;
+mod launcher;
 mod logging;
 mod menu;
 

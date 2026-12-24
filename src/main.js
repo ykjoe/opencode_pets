@@ -21,7 +21,7 @@ let lastError = null;
 let activeServerId = null;
 let currentState = null;
 
-// 互斥大状态：表情/眼神/嘴巴/光晕/动画由 style.css 中对应的 behavior-* 类切换
+// 互斥大状态：立绘动画、光晕颜色与状态徽章由 style.css 中对应的 behavior-* 类切换
 const BEHAVIORS = {
   disconnected: { text: '找不到 OpenCode', badge: '' },
   error: { text: '出错了！', badge: '💢' },

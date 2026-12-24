@@ -32,17 +32,19 @@ opencode_pets/
 ├── src-tauri/
 │   ├── Cargo.toml              # Tauri backend crate manifest (tray-icon + image-png features)
 │   ├── capabilities/
-│   │   └── default.json        # Capability for main/settings/logs windows (core IPC + events)
+│   │   └── default.json        # Capability for main/menu/settings/logs windows (core IPC + events)
 │   ├── tauri.conf.json         # Transparent frameless always-on-top pet window config
 │   └── src/
 │       ├── main.rs             # Tauri boot, tray setup, global menu event dispatch, command registration
-│       ├── commands.rs         # Tauri commands over opencode_monitor + window/opener helpers
-│       ├── config.rs           # Persistent server-list configuration (AppConfig, ServerProfile)
-│       ├── menu.rs             # Native right-click popup menu, system tray, menu event handling
+│       ├── commands.rs         # Tauri commands over opencode_monitor + window helpers
+│       ├── config.rs           # Persistent config (servers, window/theme, Desktop/CLI paths)
+│       ├── launcher.rs         # OpenCode Desktop launch + CLI-in-terminal fallback
+│       ├── menu.rs             # Right-click menu popup window, system tray, menu event handling
 │       └── logging.rs          # In-memory + file log sink for diagnostics
 └── src/                        # Web frontend (offline-first static files)
     ├── index.html              # Floating pet page (pet body + hidden notice bubble)
-    ├── style.css               # Pet styles, SVG state eye/mouth switching, mood animations, transparent page
+    ├── assets/deepseek.webp    # Bundled “大肥鱼” DeepSeek 娘 character art (offline asset)
+    ├── style.css               # Pet styles, bundled character art, mood animations, transparent page
     ├── main.js                 # Pet logic: monitor polling/SSE, behavior mapping, drag, right-click trigger
     ├── theme.js                # Shared theme helper (system/light/dark → data-theme)
     ├── tauri.js                # Shared Tauri global API lookup helper
@@ -74,8 +76,8 @@ flowchart TD
 
     Backend <-->|Rust function call| Monitor[opencode_monitor crate<br/>Rust core]
     Backend <-->|read/write| ConfigFile[(~/.config/opencode-pets/<br/>config.json)]
-    Backend -->|native popup menu / tray menu| Menu[menu.rs]
-    Backend -->|spawn default browser| Browser[OpenCode Web UI]
+    Backend -->|tray/menu handlers| Menu[menu.rs]
+    Backend -->|explicit user action| Client[OpenCode Desktop<br/>fallback: OpenCode CLI in terminal]
     Monitor <-->|HTTP + SSE<br/>127.0.0.1:<dynamic port>| OCSS[OpenCode Background Server<br/>opencode service]
 
     subgraph ClientSide [OpenCode Pets Client]
@@ -89,7 +91,7 @@ flowchart TD
         Backend
         Monitor
         ConfigFile
-        Browser
+        Client
     end
 
     subgraph ServerSide [OpenCode 2.x Background Service]
@@ -126,7 +128,7 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 
 **Location:** `src-tauri/src/`
 
-**Responsibility:** Hosts the pet, settings, and logs webview windows plus the system tray; resolves which server profile to use; registers Tauri commands; builds native menus; calls into `opencode_monitor`; persists configuration; and opens the OpenCode web UI in the default browser on explicit user request. Acts as the bridge between the Rust monitoring core and the Web frontends.
+**Responsibility:** Hosts the pet, menu, settings, and logs webview windows plus the system tray; resolves which server profile to use; registers Tauri commands; dispatches menu/tray actions; calls into `opencode_monitor`; persists configuration; and launches OpenCode Desktop (or falls back to a terminal running OpenCode CLI) on explicit user request. Acts as the bridge between the Rust monitoring core and the Web frontends.
 
 **Files:**
 - `main.rs` — Tauri application boot, logging initialization, tray initialization, global menu-event dispatch (`on_menu_event`), command registration.
@@ -136,9 +138,10 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - `monitor_get_config`, `monitor_save_config` — read/write `AppConfig`; saving applies window settings (always-on-top, native theme) and emits `config-changed` so the pet reconnects and re-subscribes.
   - `monitor_probe_server` — returns `ServerProbe { server_url, server_version, connected, error }` for a server id or `None` (auto-discovered), used by the settings table without treating connection failure as a command error.
   - `monitor_log`, `monitor_get_logs`, `monitor_get_log_path` — frontend-to-backend logging and log viewer support.
-  - `monitor_probe_server` etc.; `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode` — pet window lifecycle and actions. `pet_show_context_menu` positions the hidden `menu` window at the cursor (clamped to the current monitor bounds) and focuses it; `pet_menu_action` hides it and dispatches the chosen action. Settings and logs sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`); reopening an existing window shows and focuses it.
+  - `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode` — pet window lifecycle and actions. `pet_show_context_menu` positions the hidden `menu` window at the cursor (clamped to the current monitor bounds) and focuses it; `pet_menu_action` hides it and dispatches the chosen action. Settings and logs sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`); reopening an existing window shows and focuses it. `pet_open_opencode` delegates to `launcher::open_opencode` (Desktop first, CLI-in-terminal fallback).
   - Connection resolution: if the selected `ServerProfile` has a non-empty `url` it is used (validated `http(s)://`), otherwise `discover_server()` runs; if it has a non-empty `password` it is used, otherwise `~/.config/opencode/service.json` is read. `server_id = None` means auto-discovery mode.
-- `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`, `ThemePreference`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. `AppConfig` also holds general app settings: `always_on_top` (default `true`) and `theme` (`system`/`light`/`dark`, default `system`). Detailed schema is in `doc/design.md`.
+- `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`, `ThemePreference`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. `AppConfig` also holds general app settings: `always_on_top` (default `true`), `theme` (`system`/`light`/`dark`, default `system`), `opencode_desktop_path` and `opencode_cli_path` (both blank = auto-guess). Detailed schema is in `doc/design.md`.
+- `launcher.rs` — Implements `打开 OpenCode`. Tries OpenCode Desktop first: uses `opencode_desktop_path` if set (file, directory, `.app` bundle, or Windows shortcut), otherwise guesses common install locations per platform (Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-desktop.exe`, macOS `/Applications/OpenCode.app`, Linux PATH/common dirs, WSL `/mnt/c/Users/*/AppData/Local/Programs/...`). If Desktop spawn fails, resolves the CLI from `opencode_cli_path` or guesses common locations/PATH and opens a terminal window running it (`x-terminal-emulator`/`gnome-terminal`/`xterm`… on Linux, `osascript` Terminal on macOS, `cmd /C start … cmd /K` on Windows). Only when both fail does it return an error (logged and surfaced as `pet-notice`).
 - `menu.rs` — Right-click menu popup window and system tray:
   - The pet context menu is an independent transparent, borderless, always-on-top, taskbar-less window (`menu`, pre-created hidden from `tauri.conf.json`, page `menu.html`). It is shown at the cursor via `app.cursor_position()` and clamped to the current monitor bounds. This replaces native popup menus, which on GTK close on right-button release and misplace under scaling, and gives consistent styling cross-platform.
   - Menu items (in `menu.html`, each with `data-action`): `设置…` (`settings`), `查看日志` (`logs`), `刷新状态` (`refresh` → emits `pet-refresh`), `打开 OpenCode` (`open_opencode`), `隐藏宠物` (`hide`), `退出` (`quit`).
@@ -146,11 +149,11 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - Tray icon (`pet-tray`, embedded `icons/icon.png`): left click shows/focuses the pet window; tray menu has `显示宠物` (`pet.show`), `设置…` (`pet.settings`), `退出` (`pet.quit`), so a hidden pet can always be restored. Tray item IDs are dispatched by `handle_menu_event`.
   - Errors are logged and surfaced to the pet as a `pet-notice` toast.
 - `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated errors. Never logs secrets.
-- `capabilities/default.json` — Grants `core:default` to the `main`, `settings`, and `logs` windows so frontend `invoke`/`listen` work.
+- `capabilities/default.json` — Grants `core:default` to the `main`, `menu`, `settings`, and `logs` windows so frontend `invoke`/`listen` work.
 - `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable. Menu window: 210×276, same flags plus `visible: false`, `url: "menu.html"`. `withGlobalTauri: true`; CSP `default-src 'self'`.
 
 **Inputs:** Tauri commands from frontends, native menu/tray events, config file on disk.
-**Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`), native menus, sub-windows, browser launch.
+**Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`), tray menu, sub-windows, Desktop/CLI client launch.
 
 ### 3.3. Web frontends
 
@@ -159,15 +162,15 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 **Responsibility:** Renders the floating pet and its auxiliary windows. Communicates with the backend exclusively through Tauri commands and events. Never accesses the OpenCode server directly. Fully offline: no CDN, no inline scripts (CSP-safe).
 
 **Floating pet (`index.html`, `style.css`, `main.js`):**
-- The page background is fully transparent; only the pet body is visible. The pet is a self-contained inline-SVG “大肥鱼” fat blue whale (no network assets) with aura, shadow, an optional state badge, and `z Z` for sleeping. No panels, headers, status bar, or decorative background.
-- The behavior state machine is mutually exclusive and unchanged: `behaviorForState(MonitorState)` returns exactly one of `disconnected | error | busy | tool | waiting | working | idle`, applied as a single `behavior-*` class on the pet element. CSS uses that class to switch eye/mouth variants (sleepy arcs, sad brows, X eyes, open mouth, smile), badge emoji, aura color, and body animation:
-  - `disconnected` — grey desaturated, sad eyes/mouth, slow sway; shown when no server is reachable.
-  - `error` — X eyes, sad mouth, red shake + pulsing aura, 💢 badge when any conversation status is `error`.
-  - `busy` — wobble, spinning pupils, open mouth, 💫 badge when `active_conversations >= 3`.
-  - `tool` — tilting whale, 🔧 badge rotating when any conversation status is `tool_calling`.
-  - `waiting` — hopping, open mouth, ❓ badge when any conversation status is `waiting_input`.
-  - `working` — bouncy whale, waving fin, spraying spout, green aura, ✨ badge when `active_conversations >= 1`.
-  - `idle` — sleepy eyes, slow float with floating `z Z`.
+- The page background is fully transparent; only the pet body is visible. The pet is the “大肥鱼” DeepSeek 娘 character art (`assets/deepseek.webp`, bundled locally and loaded offline) layered over an aura and shadow, with an optional state badge and `z Z` for sleeping. No panels, headers, status bar, or decorative background.
+- The behavior state machine is mutually exclusive and unchanged: `behaviorForState(MonitorState)` returns exactly one of `disconnected | error | busy | tool | waiting | working | idle`, applied as a single `behavior-*` class on the pet element. CSS uses that class to switch the character animation, glow/aura color, badge emoji, and filter:
+  - `disconnected` — grey desaturated, slow sway; shown when no server is reachable.
+  - `error` — red shake + pulsing aura + red glow, 💢 badge when any conversation status is `error`.
+  - `busy` — fast wobble + aura pulse, 💫 badge when `active_conversations >= 3`.
+  - `tool` — tilting character, 🔧 badge rotating when any conversation status is `tool_calling`.
+  - `waiting` — hopping + aura pulse, ❓ badge when any conversation status is `waiting_input`.
+  - `working` — bouncy character, green glow/aura, ✨ badge when `active_conversations >= 1`.
+  - `idle` — slow float with floating `z Z`.
 - Hover tooltip (`title`) shows behavior text, active/total counts, and server URL; otherwise no text is displayed.
 - Left mouse button drags the window (`pet_start_dragging` → `window.start_dragging()`), with a short squash animation on press.
 - Right-click prevents the web context menu and invokes `pet_show_context_menu`, which shows the separate `menu` popup window at the cursor (so it is not clipped by the small transparent pet window).
@@ -186,6 +189,7 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - First row is the auto-discovered local OpenCode (`active_server_id = null`), shown as a real table row with its probed address, version, and connection status from `monitor_probe_server(null)` (no generic “auto discover” option card). A “重新探测” button re-runs the probe.
   - User-defined server rows edit name, URL (blank = auto discovery), password (blank = read `~/.config/opencode/service.json`), can be selected as active via radio, added, or deleted.
   - The checked radio and highlighted row indicate the currently monitored server.
+- **打开 OpenCode section**: “OpenCode Desktop 地址” (`opencode_desktop_path`) and “OpenCode CLI 地址” (`opencode_cli_path`) text fields; blank means auto-guess common install locations/PATH.
 - **Pet & appearance section**: “窗口置顶” toggle (`always_on_top`) and “界面主题” select (`system` / `light` / `dark`, live preview).
 - “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves, applies always-on-top and native theme to windows, and emits `config-changed`, so the pet reconnects and menu/logs/settings themes refresh without restart.
 
@@ -201,8 +205,14 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 
 **Responsibility:** Provides conversation list, active-session state, server info, SSE events, and the web UI via its v2 HTTP API. Auto-discovered via the runtime state file / `opencode service status`, or addressed by a user-configured local URL. Authenticated via HTTP Basic Auth using the configured password or the password in `~/.config/opencode/service.json`.
 
-**Inputs:** Authenticated HTTP requests from `opencode_monitor`; browser navigation from the user-initiated “打开 OpenCode” action.
+**Inputs:** Authenticated HTTP requests from `opencode_monitor`.
 **Outputs:** Conversation data, status updates, SSE events, web UI.
+
+### 3.5. OpenCode Desktop / CLI client
+
+**Location:** External software installed on the user's machine, not managed by OpenCode Pets.
+
+**Responsibility:** The user-facing OpenCode client. “打开 OpenCode” tries to launch OpenCode Desktop first; if it cannot be found/started, it opens a terminal window running the OpenCode CLI. The backend only spawns the client executable on explicit user action; it never starts, stops, restarts, proxies, or otherwise manages the OpenCode background server.
 
 ---
 
@@ -242,7 +252,7 @@ On network error, authentication failure, or server not running: degrade gracefu
 | Tauri backend ↔ settings/logs frontends | Tauri IPC (invoke) | Settings: `monitor_get_config`, `monitor_save_config`, `monitor_probe_server`; Logs: `monitor_get_logs`, `monitor_get_log_path` |
 | Tray menu ↔ backend | Tauri menu events | Single global handler in `main.rs` dispatches tray IDs defined in `menu.rs` |
 | Backend ↔ config file | Filesystem JSON | `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`) |
-| Backend ↔ OpenCode web UI | System browser launch | User-initiated `打开 OpenCode` only; opens resolved server URL with Basic Auth userinfo |
+| Backend ↔ OpenCode Desktop / CLI | Process spawn on user action | User-initiated `打开 OpenCode` only; Desktop first, terminal CLI fallback; error only if both fail |
 
 ---
 
@@ -253,7 +263,7 @@ Detailed data model is defined in `doc/design.md`. Summary:
 - **`Conversation`**: id, title, status, last_message_at, message_count, token_count.
 - **`MonitorState`**: connected, server_url, server_version, active_conversations, total_conversations, conversations, updated_at.
 - **`ServerProfile`**: id, name, url (blank = auto-discover), password (blank = service.json).
-- **`AppConfig`**: servers (`Vec<ServerProfile>`), active_server_id (`Option<String>`, `None` = auto-discovered local server), always_on_top (`bool`, default `true`), theme (`system | light | dark`, default `system`).
+- **`AppConfig`**: servers (`Vec<ServerProfile>`), active_server_id (`Option<String>`, `None` = auto-discovered local server), always_on_top (`bool`, default `true`), theme (`system | light | dark`, default `system`), opencode_desktop_path (`String`, blank = auto-guess), opencode_cli_path (`String`, blank = auto-guess).
 - **`ServerProbe`**: server_url, server_version, connected, error.
 - **`PetBehavior`** (frontend-derived): `disconnected | error | busy | tool | waiting | working | idle` — derived from `MonitorState`.
 
@@ -270,10 +280,10 @@ The current UI shows one pet driven by the active server profile. The data layer
 ## 7. Security & Boundaries
 
 - **Read-only monitoring**: `opencode_monitor` only reads conversation state. Never sends control commands to the OpenCode server.
-- **No server management**: Never starts, stops, restarts, or proxies the OpenCode process. `打开 OpenCode` only launches the system default browser to the existing server's web UI on explicit user action; the Tauri backend itself never spawns `opencode`.
+- **No server management**: `opencode_monitor` and the backend never start, stop, restart, or proxy the OpenCode background server. `打开 OpenCode` only launches the separately installed OpenCode Desktop app (or, as fallback, a terminal running the OpenCode CLI) on explicit user action; this is launching a client, not managing or monitoring the server, and the backend must not add any server-control endpoints/subcommands.
 - **No direct database access**: Never reads `~/.local/share/opencode/opencode.db`; all data comes via the OpenCode API.
 - **Local-only**: Auto-discovery connects only to local addresses. User-configured profiles are intended for local OpenCode servers; the backend validates `http(s)://` but otherwise treats the URL as user-supplied.
-- **No secret logging**: Runtime logs never contain the authentication password. The browser URL embedding the password for `打开 OpenCode` is never logged.
+- **No secret logging**: Runtime logs never contain the authentication password.
 - **Credential storage**: The password field in `~/.config/opencode-pets/config.json` is stored in plain text (best-effort `0600` on Unix). Leaving it blank is recommended so credentials stay in `~/.config/opencode/service.json`.
 - **CSP**: `default-src 'self'`; all scripts are local module files, no CDN or inline scripts.
 - **Menu window bound to monitor**: The popup menu window is positioned within the current monitor bounds and hidden on focus loss, so it cannot linger above other applications.

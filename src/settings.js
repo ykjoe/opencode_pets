@@ -1,4 +1,4 @@
-// 设置窗口逻辑：OpenCode 服务器列表（含自动发现的本地服务器）+ 窗口置顶 + 主题
+// 设置窗口逻辑：OpenCode 服务器列表（含自动发现的本地服务器）+ 打开 OpenCode 路径 + 窗口置顶 + 主题
 
 import { getTauriAPI } from './tauri.js';
 import { applyTheme } from './theme.js';
@@ -12,6 +12,8 @@ const saveBtn = document.getElementById('btn-save');
 const statusEl = document.getElementById('save-status');
 const alwaysOnTopEl = document.getElementById('opt-always-on-top');
 const themeEl = document.getElementById('opt-theme');
+const desktopPathEl = document.getElementById('opt-desktop-path');
+const cliPathEl = document.getElementById('opt-cli-path');
 
 const AUTO_VALUE = '__auto__';
 
@@ -21,6 +23,8 @@ let state = {
   active_server_id: null,
   always_on_top: true,
   theme: 'system',
+  opencode_desktop_path: '',
+  opencode_cli_path: '',
 };
 
 // 自动发现的本地 OpenCode 探测结果
@@ -151,10 +155,14 @@ async function load() {
       active_server_id: cfg?.active_server_id || null,
       always_on_top: cfg?.always_on_top !== false,
       theme: cfg?.theme || 'system',
+      opencode_desktop_path: cfg?.opencode_desktop_path || '',
+      opencode_cli_path: cfg?.opencode_cli_path || '',
     };
     applyTheme(state.theme);
     alwaysOnTopEl.checked = state.always_on_top;
     themeEl.value = state.theme;
+    desktopPathEl.value = state.opencode_desktop_path;
+    cliPathEl.value = state.opencode_cli_path;
     render();
   } catch (e) {
     setStatus(`读取配置失败：${e}`, 'err');
@@ -241,6 +249,8 @@ saveBtn.addEventListener('click', async () => {
       active_server_id: state.active_server_id || null,
       always_on_top: Boolean(state.always_on_top),
       theme: state.theme || 'system',
+      opencode_desktop_path: desktopPathEl.value || '',
+      opencode_cli_path: cliPathEl.value || '',
     };
     const saved = await invoke('monitor_save_config', { config: payload });
     state = {
@@ -248,9 +258,13 @@ saveBtn.addEventListener('click', async () => {
       active_server_id: saved?.active_server_id || null,
       always_on_top: saved?.always_on_top !== false,
       theme: saved?.theme || 'system',
+      opencode_desktop_path: saved?.opencode_desktop_path || '',
+      opencode_cli_path: saved?.opencode_cli_path || '',
     };
     alwaysOnTopEl.checked = state.always_on_top;
     themeEl.value = state.theme;
+    desktopPathEl.value = state.opencode_desktop_path;
+    cliPathEl.value = state.opencode_cli_path;
     applyTheme(state.theme);
     render();
     setStatus('已保存，宠物正在重新连接…', 'ok');

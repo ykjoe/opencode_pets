@@ -387,10 +387,11 @@ pub fn pet_open_logs(app: AppHandle) -> Result<(), String> {
     open_logs_window(&app)
 }
 
-/// 用系统默认浏览器打开当前监控的 OpenCode Web 界面。
+/// 打开 OpenCode：优先启动 OpenCode Desktop，失败时打开终端窗口运行 OpenCode CLI。
 #[command]
-pub fn pet_open_opencode(app: AppHandle) -> Result<(), String> {
-    open_opencode_in_browser(&app)
+pub fn pet_open_opencode() -> Result<(), String> {
+    let config = config::load_config();
+    crate::launcher::open_opencode(&config).map(|_| ())
 }
 
 // ---------- 窗口与系统操作辅助函数 ----------
@@ -481,74 +482,4 @@ fn open_sub_window(
         }
     });
     Ok(())
-}
-
-/// 解析当前服务器并把凭证嵌入 URL，交由系统默认浏览器打开 OpenCode Web 界面。
-fn open_opencode_in_browser(app: &AppHandle) -> Result<(), String> {
-    let config = config::load_config();
-    let active_id = config::effective_active_server_id(&config);
-    let conn = resolve_connection(active_id.as_deref())?;
-
-    let base = conn.url.trim_end_matches('/');
-    let target = if let Some(rest) = base.strip_prefix("http://") {
-        format!(
-            "http://opencode:{}@{rest}/",
-            encode_userinfo(&conn.password)
-        )
-    } else if let Some(rest) = base.strip_prefix("https://") {
-        format!(
-            "https://opencode:{}@{rest}/",
-            encode_userinfo(&conn.password)
-        )
-    } else {
-        format!("{base}/")
-    };
-
-    logging::log("INFO", format!("打开 OpenCode 页面: {base}/"));
-    spawn_system_opener(&target).map_err(|e| {
-        let msg = format!("打开浏览器失败: {e}");
-        logging::log("ERROR", msg.clone());
-        let _ = app.emit(
-            "pet-notice",
-            serde_json::json!({ "message": "打开 OpenCode 失败" }),
-        );
-        msg
-    })
-}
-
-/// 对 URL userinfo 中的密码做百分号编码，避免特殊字符破坏 URL。
-fn encode_userinfo(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        let c = byte as char;
-        if c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~') {
-            out.push(c);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-fn spawn_system_opener(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "start", "", url]);
-        cmd
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut cmd = std::process::Command::new("open");
-        cmd.arg(url);
-        cmd
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = {
-        let mut cmd = std::process::Command::new("xdg-open");
-        cmd.arg(url);
-        cmd
-    };
-
-    command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }

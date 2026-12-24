@@ -101,11 +101,11 @@ pub fn perform_action(app: &AppHandle, action: &str) {
             let _ = app.emit("pet-refresh", ());
         }
         "open_opencode" => {
-            if let Err(e) = commands::pet_open_opencode(app.clone()) {
+            if let Err(e) = commands::pet_open_opencode() {
                 logging::log("ERROR", format!("打开 OpenCode 失败: {e}"));
                 let _ = app.emit(
                     "pet-notice",
-                    serde_json::json!({ "message": "打开 OpenCode 失败，请检查服务器配置" }),
+                    serde_json::json!({ "message": "打开 OpenCode 失败，请检查 Desktop / CLI 地址设置" }),
                 );
             }
         }

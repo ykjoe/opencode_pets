@@ -317,6 +317,31 @@ body.panel-body {
   line-height: 1.45;
 }
 
+.field-label {
+  display: block;
+  cursor: text;
+}
+
+.text-input {
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+}
+
+.text-input::placeholder {
+  color: var(--placeholder);
+}
+
 .switch {
   flex: none;
   width: 38px;

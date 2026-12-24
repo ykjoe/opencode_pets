@@ -10,7 +10,7 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 
 ## Constraints
 
-- `opencode_monitor` connects only to an already-running OpenCode background server (runtime state file / `opencode service status` / user-configured profile URL). Never start/stop/restart/proxy OpenCode from the monitor crate or backend.
+- `opencode_monitor` connects only to an already-running OpenCode background server (runtime state file / `opencode service status` / user-configured profile URL). Never start/stop/restart/proxy the OpenCode background server from the monitor crate or backend. The explicit “打开 OpenCode” action may only spawn the user-facing Desktop client or a terminal running the CLI as a client.
 - All data via OpenCode API. Never read `~/.local/share/opencode/opencode.db` directly.
 - Read-only monitoring. Never send control commands to the OpenCode server.
 - Frontend must not bypass Tauri commands to access the OpenCode server directly.
@@ -28,7 +28,8 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 - Run `cargo fmt --all` before commit; run `cargo clippy --all-targets -- -D warnings` before build.
 - Tauri command names use `monitor_` or `pet_` prefix (`monitor_init`, `pet_open_settings`).
 - Frontend styles self-contained, no external CDN (offline-first); no inline scripts (CSP `default-src 'self'`).
-- Pet animations: CSS / SVG preferred, avoid heavy animation libraries and any network-hosted images (offline-first).
+- Pet animations: CSS / SVG preferred, avoid heavy animation libraries and any network-hosted images (offline-first). The pet character art lives in `src/assets/` as a bundled local asset.
+- `打开 OpenCode` is Desktop-first with CLI-in-terminal fallback only (see `launcher.rs`); do not turn it back into opening the web UI in a browser, and do not report failure unless both paths fail.
 - Pet behavior must stay a mutually exclusive big-state machine (`behavior-*` classes derived by `behaviorForState`); do not split into overlapping state flags.
 - Commit messages: `<type>: <description>` in Chinese, e.g. `feat(monitor): add server discovery module`.
 
