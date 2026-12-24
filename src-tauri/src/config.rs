@@ -53,7 +53,7 @@ fn default_true() -> bool {
 }
 
 /// 应用持久化配置。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppConfig {
     /// 用户配置的服务器列表（自动发现的本地 OpenCode 不在此列表中，由 `active_server_id = None` 表示）。
     #[serde(default)]
@@ -76,10 +76,23 @@ pub struct AppConfig {
     /// 当前宠物形象 ID：`deepseek` 为内置形象，其余为用户自定义形象。
     #[serde(default = "default_skin_id")]
     pub pet_skin_id: String,
+    /// 宠物显示缩放（0.5–2.0，默认 1.0）；宠物窗口尺寸与前端形象会同步缩放。
+    #[serde(default = "default_pet_scale")]
+    pub pet_scale: f64,
+    /// 是否在宠物正上方显示单行任务状态气泡。
+    #[serde(default = "default_true")]
+    pub pet_show_bubble: bool,
+    /// 是否在宠物正下方显示悬停信息弹窗。
+    #[serde(default = "default_true")]
+    pub pet_show_hover: bool,
 }
 
 fn default_skin_id() -> String {
     crate::skins::BUILTIN_SKIN_ID.to_string()
+}
+
+fn default_pet_scale() -> f64 {
+    1.0
 }
 
 impl Default for AppConfig {
@@ -92,6 +105,9 @@ impl Default for AppConfig {
             opencode_desktop_path: String::new(),
             opencode_cli_path: String::new(),
             pet_skin_id: default_skin_id(),
+            pet_scale: default_pet_scale(),
+            pet_show_bubble: true,
+            pet_show_hover: true,
         }
     }
 }
@@ -187,6 +203,7 @@ pub fn normalize_config(mut config: AppConfig) -> Result<AppConfig, String> {
     if config.pet_skin_id.is_empty() {
         config.pet_skin_id = default_skin_id();
     }
+    config.pet_scale = crate::pet_layout::normalize_pet_scale(config.pet_scale);
     config.servers = servers;
     Ok(config)
 }
@@ -299,6 +316,21 @@ mod tests {
         assert_eq!(cfg.theme, ThemePreference::System);
         assert!(cfg.opencode_desktop_path.is_empty());
         assert!(cfg.opencode_cli_path.is_empty());
+        assert_eq!(cfg.pet_scale, 1.0);
+        assert!(cfg.pet_show_bubble);
+        assert!(cfg.pet_show_hover);
+    }
+
+    #[test]
+    fn normalize_clamps_pet_scale_and_defaults_skin() {
+        let cfg = AppConfig {
+            pet_scale: 9.0,
+            pet_skin_id: "  ".to_string(),
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_scale, 2.0);
+        assert_eq!(normalized.pet_skin_id, "deepseek");
     }
 
     #[test]

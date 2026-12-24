@@ -6,6 +6,9 @@ import { loadTheme } from './theme.js';
 const { invoke, listen } = getTauriAPI();
 
 const menuEl = document.getElementById('pet-menu');
+const toggleTopmostEl = document.getElementById('menu-toggle-topmost');
+const toggleTopmostLabelEl = toggleTopmostEl?.querySelector('.menu-label');
+const toggleTopmostIconEl = toggleTopmostEl?.querySelector('.menu-icon');
 
 // 记录显示时刻，避免窗口刚显示时的偶发 blur 立即关闭菜单
 let shownAt = performance.now();
@@ -15,15 +18,35 @@ function hideMenu() {
   Promise.resolve(invoke('pet_hide_menu')).catch(() => {});
 }
 
+// 置顶项文案与图标随当前配置在「置顶 / 取消置顶」之间切换
+async function refreshTopmostItem() {
+  if (!invoke || !toggleTopmostEl) return;
+  try {
+    const cfg = await invoke('monitor_get_config');
+    const pinned = cfg?.always_on_top !== false;
+    toggleTopmostEl.dataset.pinned = pinned ? 'true' : 'false';
+    if (toggleTopmostLabelEl) toggleTopmostLabelEl.textContent = pinned ? '取消置顶' : '置顶';
+    if (toggleTopmostIconEl) toggleTopmostIconEl.textContent = pinned ? '📌' : '📍';
+  } catch {
+    // 读取失败时保留默认文案
+  }
+}
+
 loadTheme(invoke);
+refreshTopmostItem();
 
 if (listen) {
   listen('menu-shown', () => {
     shownAt = performance.now();
-    // 每次弹出前刷新主题，确保设置修改后立即生效
+    // 每次弹出前刷新主题与置顶文案，确保设置修改后立即生效
     loadTheme(invoke);
+    refreshTopmostItem();
   }).catch(() => {});
-  listen('config-changed', () => loadTheme(invoke)).catch(() => {});
+  listen('config-changed', () => {
+    loadTheme(invoke);
+    refreshTopmostItem();
+  }).catch(() => {});
+  listen('topmost-changed', () => refreshTopmostItem()).catch(() => {});
 }
 
 menuEl.addEventListener('click', (e) => {

@@ -220,16 +220,35 @@ pub fn monitor_get_config() -> Result<AppConfig, String> {
 pub fn monitor_save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     let saved = config::save_config(config)?;
     apply_window_settings(&app, &saved);
+    crate::menu::refresh_tray_menu(&app);
     logging::log(
         "INFO",
         format!(
-            "配置已保存: servers={} active_server_id={:?}",
+            "配置已保存: servers={} active_server_id={:?} pet_scale={}",
             saved.servers.len(),
-            saved.active_server_id
+            saved.active_server_id,
+            saved.pet_scale
         ),
     );
     let _ = app.emit("config-changed", serde_json::json!({ "ok": true }));
     Ok(saved)
+}
+
+/// 切换宠物窗口置顶并持久化到配置；返回切换后的置顶状态。
+///
+/// 由右键菜单/托盘的「置顶 / 取消置顶」调用：立即应用窗口置顶与顶部强制保持线程，
+/// 刷新托盘菜单文案，并发出 `topmost-changed` 让已打开的设置页同步复选框。
+pub fn toggle_always_on_top(app: &AppHandle) -> Result<bool, String> {
+    let mut cfg = config::load_config();
+    cfg.always_on_top = !cfg.always_on_top;
+    let saved = config::save_config(cfg)?;
+    apply_window_settings(app, &saved);
+    crate::menu::refresh_tray_menu(app);
+    let _ = app.emit(
+        "topmost-changed",
+        serde_json::json!({ "always_on_top": saved.always_on_top }),
+    );
+    Ok(saved.always_on_top)
 }
 
 /// 服务器探测结果（用于设置页表格展示地址、版本与连接状态）。
@@ -301,6 +320,7 @@ pub fn apply_window_settings(app: &AppHandle, cfg: &AppConfig) {
         // 宠物只保留托盘标识，不出现在任务栏；设置/日志窗口仍正常显示任务栏图标。
         let _ = main.set_skip_taskbar(true);
     }
+    crate::pet_layout::apply_pet_window_layout(app, cfg.pet_scale);
     if let Some(menu) = app.get_webview_window(crate::menu::MENU_WINDOW_LABEL) {
         let _ = menu.set_skip_taskbar(true);
     }

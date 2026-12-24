@@ -6,6 +6,7 @@ mod config;
 mod launcher;
 mod logging;
 mod menu;
+mod pet_layout;
 mod skins;
 
 fn main() {

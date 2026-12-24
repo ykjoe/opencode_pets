@@ -2,11 +2,12 @@
 
 ## Product Shape
 
-- The only always-visible UI is the pet body inside a frameless, transparent, always-on-top, taskbar-less window (160×160). No header, dashboard, panels, or background decoration. The pet has no taskbar entry; only the tray icon represents the app. Settings/logs windows are normal taskbar windows.
-- All actions are in a right-click popup menu on the pet: 打开 OpenCode, 查看日志, 刷新状态, 设置…, 隐藏宠物, 退出.
-- The context menu is its own pre-created hidden transparent window (`menu`, `menu.html`, 210×228, always-on-top, no decorations/taskbar), shown at the actual click point and clamped only when necessary to the work area of the monitor containing that point. It is NOT a native popup menu (GTK closed native popups on right-button release and misplaced them under scaling). It hides on blur (250 ms post-show guard), Esc, clicking the transparent margin, right-click, or any action click.
+- The only always-visible UI is the floating pet stage inside a frameless, transparent, taskbar-less window: a one-line status bubble directly above the pet, the pet body itself, and a hover info popup directly below the pet. No header, dashboard, panels, or background decoration. The pet has no taskbar entry; only the tray icon represents the app. Settings/logs windows are normal taskbar windows.
+- Window layout is computed by `pet_layout.rs` and mirrored in CSS: top bubble area 34px + pet body `152px × pet_scale` + bottom hover area 88px; width `max(260, round(body + 72))`. At scale 1.0 the window is 260×274. Resizing preserves the pet body's screen center and clamps the window to the monitor work area.
+- All actions are in a right-click popup menu on the pet: 打开 OpenCode, 查看日志, 刷新状态, 置顶 / 取消置顶, 设置…, 隐藏宠物, 退出.
+- The context menu is its own pre-created hidden transparent window (`menu`, `menu.html`, 210×266, always-on-top, no decorations/taskbar), shown at the actual click point and clamped only when necessary to the work area of the monitor containing that point. It is NOT a native popup menu (GTK closed native popups on right-button release and misplaced them under scaling). It hides on blur (250 ms post-show guard), Esc, clicking the transparent margin, right-click, or any action click.
 - Settings and logs open as separate normal decorated windows (`settings.html`, `logs.html`) created lazily by the Rust backend.
-- Hiding the pet hides the main window; the system tray icon's left click restores it, and its right-click menu is identical to the pet context menu: 打开 OpenCode / 查看日志 / 刷新状态 / 设置… / 隐藏宠物 / 退出.
+- Hiding the pet hides the main window; the system tray icon's left click restores it, and its right-click menu is identical to the pet context menu: 打开 OpenCode / 查看日志 / 刷新状态 / 置顶 or 取消置顶 / 设置… / 隐藏宠物 / 退出.
 
 ## Configuration File
 
@@ -22,17 +23,21 @@
     "theme": "system",
     "opencode_desktop_path": "",
     "opencode_cli_path": "",
-    "pet_skin_id": "deepseek"
+    "pet_skin_id": "deepseek",
+    "pet_scale": 1.0,
+    "pet_show_bubble": true,
+    "pet_show_hover": true
   }
   ```
 - `pet_skin_id` selects the active skin: `deepseek` (built-in) or a custom skin ID from `skins.json`; blank/missing defaults to `deepseek`, and unknown IDs fall back to the built-in skin in the frontend.
+- `pet_scale` (default `1.0`, clamped to `0.5–2.0`, rounded to 2 decimals) scales the pet body and the window layout. `pet_show_bubble` / `pet_show_hover` (default `true`) toggle the top single-line status bubble and the bottom hover info popup.
 - Custom skins are stored separately in `$XDG_CONFIG_HOME/opencode-pets/skins.json` as an array of `{ "id": "custom-<millis>", "name": "...", "images": { "idle": "data:image/png;base64,...", ... } }` (`0600` on Unix). Keys must be among the fixed states `idle|working|busy|tool|waiting|error|disconnected`; images must be PNG/JPEG/WebP/GIF data URLs and a skin must contain at least one image. Built-in `deepseek` is never stored there.
 - `active_server_id = null` (or referencing a deleted server) means the auto-discovered local OpenCode is selected.
-- `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save, and gates the periodic topmost watchdog (`always_on_top.rs`, 600 ms, Windows `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)`, Linux GTK `keep_above` + `raise`, macOS `set_always_on_top`) that re-asserts topmost above other windows without stealing focus.
+- `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup, on save, and when toggled from the right-click/tray menu (`toggle_topmost`), and gates the periodic topmost watchdog (`always_on_top.rs`, 600 ms, Windows `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)`, Linux GTK `keep_above` + `raise`, macOS `set_always_on_top`) that re-asserts topmost above other windows without stealing focus. Menu/tray toggling persists the new value, rebuilds the tray menu label, emits `topmost-changed` and does not trigger a reconnect.
 - `theme` is `system | light | dark` (default `system`); applied via CSS `data-theme` on menu/settings/logs pages and `window.set_theme` for native decorations.
 - `opencode_desktop_path` / `opencode_cli_path` are trimmed; blank means auto-guess on `打开 OpenCode`. Desktop path may be an executable, an install directory, or a `.app` bundle / Windows shortcut; CLI path may be a full path or a command name resolved through `PATH`.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
-- `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`, and defaults blank `pet_skin_id` to `deepseek`.
+- `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`, defaults blank `pet_skin_id` to `deepseek`, and clamps/normalizes `pet_scale` to `0.5–2.0`.
 
 ## Connection Channel
 
@@ -66,7 +71,9 @@ The pet has a **fixed, mutually exclusive state machine**: exactly one `behavior
 
 - **Built-in skin `deepseek`**: packaged in `src/assets/skins/deepseek/` as 7 transparent WebM clips plus matching cropped GIF animations (from `PC2005-cloud/dsh-pet`, MIT, attribution in `NOTICE.txt`) and `preview.png`. Its animations already express the state, so CSS transform animations are not stacked on the video; aura/badge/filter still apply. If WebM playback fails (for example missing VP9 decoding support), the pet switches to the matching bundled GIF animation (`fallbackGifs` in `skins.js`), keeping the same state; static `assets/deepseek.webp` remains the final fallback.
 - **Custom skins**: `pet_skin_id` points at a `skins.json` entry; each state displays its uploaded image, falling back in order to `idle`, then any uploaded state image, then the static fallback. Custom static images retain the CSS motion/glow/badge behaviors. Small GIF uploads are preserved; larger/animated rasters are downscaled to ≤512px and encoded as WebP (or PNG).
-- Hover tooltip shows behavior text, active/total counts, and server URL. Notices (temporary bubble) are used for menu action failures.
+- **Top status bubble**: always shown directly above the pet (unless `pet_show_bubble = false`), one line only with ellipsis. Text is derived from the fixed state and `MonitorState`: `disconnected` → `未连接 OpenCode`; `error` → `任务出错：<title>` / `任务出错了`; `busy` → `忙碌中 · N 个任务同时进行`; `tool` → `调用工具：<title>` / `调用工具中`; `waiting` → `等你回复：<title>` / `等你回复`; `working` → `工作中：<title>` / `工作中`; `idle` → `空闲中 · 共 N 个会话` / `空闲中`. `<title>` is the title of a representative conversation with the matching status, truncated to 24 code points. Temporary notices (`pet-notice`, ~3.2s) overlay the same slot. Controlled by `pet_show_bubble`.
+- **Bottom hover popup**: shown when the pointer enters the pet body (unless `pet_show_hover = false`), fixed directly below the character rather than following the cursor; contains behavior text, active/total counts, and server URL (native `title` is not used). Hidden on mouse leave.
+- `pet_scale` is applied through CSS variable `--pet-scale` on `<html>`; the pet box and built-in video/image scale together, and the backend resizes the window to match.
 
 ## Backend Commands
 
@@ -78,7 +85,7 @@ Monitoring (all take optional `serverId`; `null` = auto-discovery):
 
 Config:
 - `monitor_get_config`: returns `AppConfig`.
-- `monitor_save_config`: normalizes + saves; applies always-on-top (including watchdog enable/disable), taskbar flags and native theme to windows; emits `config-changed` to all windows.
+- `monitor_save_config`: normalizes + saves; applies always-on-top (including watchdog enable/disable), taskbar flags, pet window layout (`pet_layout::apply_pet_window_layout`) and native theme to windows; refreshes the tray menu; emits `config-changed` to all windows.
 - `monitor_probe_server(server_id?)`: returns `ServerProbe { server_url, server_version, connected, error }`; never errors on connection failure so the settings table can show status.
 
 Pet/window:
@@ -87,7 +94,7 @@ Pet/window:
 - `pet_save_custom_skin(skin) -> Vec<CustomSkin>`: validates/normalizes and upserts a custom skin, saves `skins.json`, emits `skins-changed`.
 - `pet_delete_custom_skin(id) -> Vec<CustomSkin>`: removes a custom skin; if active, resets `pet_skin_id` to `deepseek`, emits `skins-changed`.
 - `pet_hide_menu`: hides the `menu` window.
-- `pet_menu_action(action)`: hides the `menu` window and performs `open_opencode` / `logs` / `refresh` / `settings` / `hide` / `quit`.
+- `pet_menu_action(action)`: hides the `menu` window and performs `open_opencode` / `logs` / `refresh` / `toggle_topmost` / `settings` / `hide` / `quit`. `toggle_topmost` (also used by the tray item) flips `always_on_top` in config, re-applies window settings/watchdog, rebuilds the tray menu label and emits `topmost-changed { always_on_top }`.
 - `pet_start_dragging`: starts window drag.
 - `pet_hide`, `pet_quit`.
 - `pet_open_settings`, `pet_open_logs`: show/focus or lazily create `settings`/`logs` windows on a separate thread (avoids Windows WebView2 sync-command deadlock).
@@ -103,9 +110,9 @@ Logging:
 
 ## Menu & Tray
 
-- Context menu window: label `menu`, page `menu.html`, pre-created hidden via `tauri.conf.json`, shown at the click point. Triggered by `contextmenu` on the pet → `pet_show_context_menu(clientX, clientY, dpr)`; backend computes `main.inner_position + client * dpr` (falling back to `app.cursor_position()`), clamps to the work area of the monitor containing the point, focuses, re-asserts topmost, and sends a `menu-shown` event for the blur guard. The menu window height is 228 logical px so the card fills it exactly (no transparent dead bottom area).
-- Menu actions (frontend `data-action`, top to bottom): `open_opencode`, `logs`, `refresh`, `settings`, `hide`, `quit` → `pet_menu_action`.
-- Tray IDs: `pet.action.settings`, `pet.action.logs`, `pet.action.refresh`, `pet.action.open_opencode`, `pet.action.hide`, `pet.action.quit`; tray left click shows/focuses `main`; right-click native tray menu has the same entries as the pet menu and dispatches through the same `perform_action` helper.
+- Context menu window: label `menu`, page `menu.html`, pre-created hidden via `tauri.conf.json`, shown at the click point. Triggered by `contextmenu` on the pet → `pet_show_context_menu(clientX, clientY, dpr)`; backend computes `main.inner_position + client * dpr` (falling back to `app.cursor_position()`), clamps to the work area of the monitor containing the point, focuses, re-asserts topmost, and sends a `menu-shown` event for the blur guard. The menu window height is 266 logical px so the card fills it exactly (no transparent dead bottom area).
+- Menu actions (frontend `data-action`, top to bottom): `open_opencode`, `logs`, `refresh`, `toggle_topmost`, separator, `settings`, separator, `hide`, `quit` → `pet_menu_action`. The topmost entry shows `取消置顶` when `always_on_top` is true and `置顶` otherwise; `menu.js` refreshes the label/icon from `monitor_get_config` on load, on every `menu-shown`, on `config-changed`, and on `topmost-changed`.
+- Tray IDs: `pet.action.settings`, `pet.action.logs`, `pet.action.refresh`, `pet.action.toggle_topmost`, `pet.action.open_opencode`, `pet.action.hide`, `pet.action.quit`; tray left click shows/focuses `main`; right-click native tray menu has the same entries (including dynamic `置顶 / 取消置顶`) as the pet menu, is rebuilt on save/toggle so the label stays current, and dispatches through the same `perform_action` helper.
 - `refresh` emits `pet-refresh`; `hide` hides `main`; errors from open actions are logged and emitted as `pet-notice`.
 
 ## Logging
@@ -120,17 +127,19 @@ Logging:
 - Tauri global API enabled via `app.withGlobalTauri: true`; scripts use `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` via shared `tauri.js`.
 - Capability `core:default` on windows `main`, `menu`, `settings`, `logs`.
 - 5-second polling fallback; SSE events filtered by `server_id` and trigger immediate refresh for relevant types.
-- `config-changed` -> reload active server ID + active skin, refresh, resubscribe SSE.
-- `skins-changed` -> reload active skin only so custom skin edits/deletions apply live without reconnecting.
+- `config-changed` -> reload active server ID + active skin + pet display settings (scale/bubble/hover toggles), refresh, resubscribe SSE.
+- `skins-changed` -> reload active skin and display config so custom skin edits/deletions and display settings apply live without reconnecting.
+- `topmost-changed` -> logged by the pet; settings updates its window-topmost checkboxes; menu refreshes the topmost label.
 - No inline scripts; static module scripts only. CSP is `default-src 'self'; img-src 'self' data:; media-src 'self'` (data URLs for user-uploaded skin images; media from bundled WebM files).
 
 ## Settings Window Layout
 
 - Top tabs: **基本设置** and **宠物形象**.
+- 宠物形象 tab starts with **宠物显示**: “宠物大小” slider (`pet_scale`, 50%–200%, step 5%, percentage label), “顶部任务状态气泡” (`pet_show_bubble`), “悬停信息弹窗” (`pet_show_hover`), and a “窗口置顶” checkbox (`always_on_top`) kept in sync with the basic-settings toggle and `topmost-changed`.
 - 宠物形象 tab: skin cards with radio selector, preview, name, built-in/custom tag and meta text. Built-in `DeepSeek 娘` has no edit button; each custom skin has an **编辑** button on the right. “＋ 新建自定义形象” and “编辑” open a modal with the skin name and 7 upload slots (one per fixed state, with preview/clear); images are read locally, resized when needed, and saved as data URLs via `pet_save_custom_skin`; the modal can delete existing custom skins. Active skin selection is persisted by the global “保存设置” (`pet_skin_id`).
 - Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
 - 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Their placeholders are filled with the actual guessed path from `pet_get_launch_hints` (the plain path), or a “not found” hint when no candidate exists. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
-- Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
+- Pet & appearance (基本设置 tab): “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview); 宠物形象 tab also exposes the display section described above.
 - Save persists all fields; settings re-renders from normalized backend response and re-probes local discovery.
 
 ## Theme

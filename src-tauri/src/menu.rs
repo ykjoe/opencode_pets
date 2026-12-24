@@ -1,9 +1,9 @@
 //! 右键菜单与系统托盘模块。
 //!
 //! 悬浮宠物窗口没有标题栏与常规界面，所有操作通过右键菜单触发：
-//! 打开 OpenCode、查看日志、刷新状态、设置、隐藏宠物、退出。
+//! 打开 OpenCode、查看日志、刷新状态、置顶/取消置顶、设置、隐藏宠物、退出。
 //! 隐藏后通过系统托盘图标重新显示宠物或退出应用；托盘图标的右键菜单与宠物右键菜单
-//! 提供完全相同的条目与动作（打开 OpenCode / 查看日志 / 刷新状态 / 设置… / 隐藏宠物 / 退出）。
+//! 提供完全相同的条目与动作（打开 OpenCode / 查看日志 / 刷新状态 / 置顶或取消置顶 / 设置… / 隐藏宠物 / 退出）。
 //!
 //! 宠物右键菜单使用独立的透明无边框小窗口（`menu`，`menu.html`）在点击位置弹出，
 //! 而不使用原生弹出菜单：原生菜单在 GTK 下松开右键即被关闭且定位受缩放影响，
@@ -23,6 +23,8 @@ pub const ID_LOGS: &str = "pet.action.logs";
 pub const ID_REFRESH: &str = "pet.action.refresh";
 /// 托盘菜单项 ID：打开 OpenCode。
 pub const ID_OPEN_OPENCODE: &str = "pet.action.open_opencode";
+/// 托盘菜单项 ID：置顶 / 取消置顶。
+pub const ID_TOGGLE_TOPMOST: &str = "pet.action.toggle_topmost";
 /// 托盘菜单项 ID：隐藏宠物。
 pub const ID_HIDE: &str = "pet.action.hide";
 /// 托盘菜单项 ID：退出应用。
@@ -33,8 +35,8 @@ pub const MENU_WINDOW_LABEL: &str = "menu";
 
 /// 菜单窗口逻辑宽度（与 tauri.conf.json 一致）。
 const MENU_WINDOW_WIDTH: f64 = 210.0;
-/// 菜单窗口逻辑高度（与 tauri.conf.json 一致，刚好容纳 6 个条目与 2 条分隔线）。
-const MENU_WINDOW_HEIGHT: f64 = 228.0;
+/// 菜单窗口逻辑高度（与 tauri.conf.json 一致，刚好容纳 7 个条目与 3 条分隔线）。
+const MENU_WINDOW_HEIGHT: f64 = 266.0;
 
 fn menu_item(app: &AppHandle, id: &str, text: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
     MenuItem::with_id(app, id, text, true, None::<&str>)
@@ -141,6 +143,19 @@ pub fn perform_action(app: &AppHandle, action: &str) {
             logging::log("INFO", "菜单: 刷新状态");
             let _ = app.emit("pet-refresh", ());
         }
+        "toggle_topmost" => match commands::toggle_always_on_top(app) {
+            Ok(pinned) => logging::log(
+                "INFO",
+                format!("菜单: 窗口置顶已{}", if pinned { "开启" } else { "关闭" }),
+            ),
+            Err(e) => {
+                logging::log("ERROR", format!("切换窗口置顶失败: {e}"));
+                let _ = app.emit(
+                    "pet-notice",
+                    serde_json::json!({ "message": "切换窗口置顶失败，请查看日志" }),
+                );
+            }
+        },
         "open_opencode" => {
             if let Err(e) = commands::pet_open_opencode() {
                 logging::log("ERROR", format!("打开 OpenCode 失败: {e}"));
@@ -166,27 +181,54 @@ pub fn perform_action(app: &AppHandle, action: &str) {
     }
 }
 
-/// 初始化系统托盘：左键点击显示宠物，右键菜单与宠物右键菜单条目一致。
-pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+/// 按当前配置构建托盘右键菜单；置顶项文案随 `always_on_top` 在「置顶 / 取消置顶」间切换。
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let pinned = crate::config::load_config().always_on_top;
     let settings = menu_item(app, ID_SETTINGS, "设置…")?;
     let logs = menu_item(app, ID_LOGS, "查看日志")?;
     let refresh = menu_item(app, ID_REFRESH, "刷新状态")?;
     let open_opencode = menu_item(app, ID_OPEN_OPENCODE, "打开 OpenCode")?;
+    let toggle_topmost = menu_item(
+        app,
+        ID_TOGGLE_TOPMOST,
+        if pinned { "取消置顶" } else { "置顶" },
+    )?;
     let hide = menu_item(app, ID_HIDE, "隐藏宠物")?;
     let quit = menu_item(app, ID_QUIT, "退出")?;
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &open_opencode,
             &logs,
             &refresh,
+            &toggle_topmost,
             &PredefinedMenuItem::separator(app)?,
             &settings,
             &PredefinedMenuItem::separator(app)?,
             &hide,
             &quit,
         ],
-    )?;
+    )
+}
+
+/// 重建并替换托盘菜单（配置中的置顶状态变化后调用，保证菜单文案同步）。
+pub fn refresh_tray_menu(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("pet-tray") else {
+        return;
+    };
+    match build_tray_menu(app) {
+        Ok(menu) => {
+            if let Err(e) = tray.set_menu(Some(menu)) {
+                logging::log("WARN", format!("更新托盘菜单失败: {e}"));
+            }
+        }
+        Err(e) => logging::log("WARN", format!("构建托盘菜单失败: {e}")),
+    }
+}
+
+/// 初始化系统托盘：左键点击显示宠物，右键菜单与宠物右键菜单条目一致。
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = build_tray_menu(app)?;
 
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
     TrayIconBuilder::with_id("pet-tray")
@@ -216,6 +258,7 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
         ID_LOGS => "logs",
         ID_REFRESH => "refresh",
         ID_OPEN_OPENCODE => "open_opencode",
+        ID_TOGGLE_TOPMOST => "toggle_topmost",
         ID_HIDE => "hide",
         ID_QUIT => "quit",
         other => {

@@ -8,7 +8,13 @@ const { invoke, listen } = getTauriAPI();
 
 const petEl = document.getElementById('pet');
 const petBadgeEl = document.getElementById('pet-badge');
+const statusBubbleEl = document.getElementById('status-bubble');
 const petBubbleEl = document.getElementById('pet-bubble');
+const hoverSlotEl = document.getElementById('hover-slot');
+const hoverCardEl = document.getElementById('hover-card');
+const hoverCardTitleEl = document.getElementById('hover-card-title');
+const hoverCardMetaEl = document.getElementById('hover-card-meta');
+const hoverCardServerEl = document.getElementById('hover-card-server');
 const petVideoEl = document.getElementById('pet-video');
 const petImageEl = document.getElementById('pet-image');
 
@@ -26,6 +32,8 @@ let currentState = null;
 let currentBehavior = 'disconnected';
 let activeSkin = BUILTIN_SKIN;
 let videoFailed = false;
+// 宠物显示配置：大小缩放、顶部状态气泡、底部悬停弹窗
+let petDisplay = { scale: 1, showBubble: true, showHover: true };
 
 // 互斥大状态：立绘动画、光晕颜色与状态徽章由 style.css 中对应的 behavior-* 类切换
 const BEHAVIORS = {
@@ -84,6 +92,67 @@ function behaviorForState(state) {
   return 'idle';
 }
 
+// 当前任务的单行状态文案：优先显示代表性会话标题，没有具体会话时回退到状态短语
+function shortenText(text, max = 24) {
+  const points = Array.from(String(text || '').trim());
+  return points.length > max ? `${points.slice(0, max).join('')}…` : points.join('');
+}
+
+function conversationTitleWithStatus(state, statuses) {
+  const list = state?.conversations || [];
+  for (const status of statuses) {
+    const match = list.find((c) => c && c.status === status && c.title);
+    if (match) return shortenText(match.title);
+  }
+  return '';
+}
+
+function statusBubbleText(behavior, state) {
+  if (behavior === 'disconnected' || !state || !state.connected) return '未连接 OpenCode';
+  const active = state.active_conversations || 0;
+  switch (behavior) {
+    case 'error': {
+      const title = conversationTitleWithStatus(state, ['error']);
+      return title ? `任务出错：${title}` : '任务出错了';
+    }
+    case 'busy':
+      return `忙碌中 · ${active} 个任务同时进行`;
+    case 'tool': {
+      const title = conversationTitleWithStatus(state, ['tool_calling']);
+      return title ? `调用工具：${title}` : '调用工具中';
+    }
+    case 'waiting': {
+      const title = conversationTitleWithStatus(state, ['waiting_input']);
+      return title ? `等你回复：${title}` : '等你回复';
+    }
+    case 'working': {
+      const title = conversationTitleWithStatus(state, ['running', 'tool_calling', 'waiting_input', 'error']);
+      return title ? `工作中：${title}` : '工作中';
+    }
+    default:
+      return state.total_conversations
+        ? `空闲中 · 共 ${state.total_conversations} 个会话`
+        : '空闲中';
+  }
+}
+
+// 应用宠物显示配置：缩放通过 CSS 变量生效；气泡/悬停弹窗可按设置隐藏
+function applyPetDisplay(cfg) {
+  const rawScale = Number(cfg?.pet_scale);
+  const scale = Number.isFinite(rawScale) ? Math.min(2, Math.max(0.5, rawScale)) : 1;
+  petDisplay = {
+    scale,
+    showBubble: cfg?.pet_show_bubble !== false,
+    showHover: cfg?.pet_show_hover !== false,
+  };
+  document.documentElement.style.setProperty('--pet-scale', String(scale));
+  if (statusBubbleEl) statusBubbleEl.hidden = !petDisplay.showBubble;
+  if (hoverSlotEl) hoverSlotEl.hidden = !petDisplay.showHover;
+  if (!petDisplay.showHover) setHoverVisible(false);
+}
+
+// ---------- 宠物显示与状态 ----------
+
 // 按固定状态机为当前形象切换素材：内置形象播放对应状态的动画，
 // 自定义形象显示对应状态的图片（缺失时回退到空闲或任意已上传图片）。
 function updateSkinMedia(behavior) {
@@ -140,6 +209,7 @@ async function loadPetSkin() {
         };
       }
     }
+    applyPetDisplay(cfg);
     activeSkin = nextSkin;
     videoFailed = false;
     petEl.classList.toggle('skin-builtin', Boolean(activeSkin.builtin));
@@ -173,18 +243,36 @@ function applyBehavior(behavior, state) {
   petBadgeEl.textContent = info.badge || '';
   petBadgeEl.className = info.badge ? 'pet-badge show' : 'pet-badge';
 
-  const lines = [info.text];
-  if (state && state.connected) {
-    lines.push(`活跃 ${state.active_conversations || 0} / 共 ${state.total_conversations || 0}`);
-    if (state.server_url) lines.push(state.server_url);
-  } else {
-    lines.push('右键 → 设置 可配置服务器');
+  // 正上方常驻的单行状态气泡
+  if (statusBubbleEl) {
+    statusBubbleEl.textContent = statusBubbleText(currentBehavior, state);
+    statusBubbleEl.dataset.behavior = currentBehavior;
   }
-  petEl.title = lines.join('\n');
+
+  // 正下方悬停弹窗内容（不再使用原生 title，避免出现位置不固定的系统提示）
+  if (hoverCardTitleEl) hoverCardTitleEl.textContent = info.text;
+  if (hoverCardMetaEl) {
+    hoverCardMetaEl.textContent = state && state.connected
+      ? `活跃 ${state.active_conversations || 0} / 共 ${state.total_conversations || 0}`
+      : '右键 → 设置 可配置服务器';
+  }
+  if (hoverCardServerEl) {
+    const serverText = state && state.connected ? state.server_url || '' : '';
+    hoverCardServerEl.textContent = serverText;
+    hoverCardServerEl.hidden = !serverText;
+  }
+}
+
+// 鼠标移到宠物上时，信息弹窗固定在宠物正下方显示（不跟随光标）
+function setHoverVisible(show) {
+  if (!hoverCardEl) return;
+  const visible = Boolean(show) && petDisplay.showHover;
+  hoverCardEl.classList.toggle('show', visible);
+  hoverCardEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
 }
 
 function showBubble(message) {
-  if (!message) return;
+  if (!message || !petBubbleEl) return;
   petBubbleEl.textContent = message;
   petBubbleEl.classList.add('show');
   if (bubbleTimer) clearTimeout(bubbleTimer);
@@ -198,7 +286,7 @@ function hideBubble() {
     clearTimeout(bubbleTimer);
     bubbleTimer = null;
   }
-  petBubbleEl.classList.remove('show');
+  if (petBubbleEl) petBubbleEl.classList.remove('show');
 }
 
 async function refresh() {
@@ -287,6 +375,10 @@ async function handleConfigChanged() {
 
 // ---------- 宠物交互 ----------
 
+// 悬停显示/隐藏正下方的信息弹窗
+petEl.addEventListener('mouseenter', () => setHoverVisible(true));
+petEl.addEventListener('mouseleave', () => setHoverVisible(false));
+
 // 左键按住拖动窗口；同时给出“被戳了一下”的反馈
 petEl.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
@@ -339,6 +431,12 @@ async function init() {
     });
     await listen('skins-changed', () => {
       loadPetSkin();
+    });
+    await listen('topmost-changed', (event) => {
+      uiLog(
+        'INFO',
+        `菜单切换窗口置顶: ${event.payload?.always_on_top ? '开启' : '关闭'}`,
+      );
     });
   } catch (e) {
     console.error('[OpenCode Pets] listen 注册失败:', e);

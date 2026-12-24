@@ -9,7 +9,7 @@ import {
   customSkinPreview,
 } from './skins.js';
 
-const { invoke } = getTauriAPI();
+const { invoke, listen } = getTauriAPI();
 
 const listEl = document.getElementById('server-list');
 const addBtn = document.getElementById('btn-add');
@@ -17,6 +17,11 @@ const probeBtn = document.getElementById('btn-probe');
 const saveBtn = document.getElementById('btn-save');
 const statusEl = document.getElementById('save-status');
 const alwaysOnTopEl = document.getElementById('opt-always-on-top');
+const alwaysOnTopAppearanceEl = document.getElementById('opt-always-on-top-appearance');
+const petScaleEl = document.getElementById('opt-pet-scale');
+const petScaleValueEl = document.getElementById('pet-scale-value');
+const petBubbleEl = document.getElementById('opt-pet-bubble');
+const petHoverEl = document.getElementById('opt-pet-hover');
 const themeEl = document.getElementById('opt-theme');
 const desktopPathEl = document.getElementById('opt-desktop-path');
 const cliPathEl = document.getElementById('opt-cli-path');
@@ -48,6 +53,9 @@ let state = {
   opencode_desktop_path: '',
   opencode_cli_path: '',
   pet_skin_id: BUILTIN_SKIN_ID,
+  pet_scale: 1,
+  pet_show_bubble: true,
+  pet_show_hover: true,
 };
 
 // 用户自定义形象列表（来自后端 skins.json）
@@ -82,6 +90,22 @@ function escapeHtml(value) {
 
 function isAutoActive() {
   return !state.active_server_id;
+}
+
+function formatScalePercent(scale) {
+  const value = Number(scale);
+  return `${Math.round((Number.isFinite(value) ? value : 1) * 100)}%`;
+}
+
+// 把 state 中的显示配置同步到各个控件（加载、保存成功、菜单切换置顶后调用）
+function syncDisplayControls() {
+  const scale = Number(state.pet_scale) || 1;
+  petScaleEl.value = String(scale);
+  petScaleValueEl.textContent = formatScalePercent(scale);
+  petBubbleEl.checked = state.pet_show_bubble !== false;
+  petHoverEl.checked = state.pet_show_hover !== false;
+  alwaysOnTopEl.checked = Boolean(state.always_on_top);
+  alwaysOnTopAppearanceEl.checked = Boolean(state.always_on_top);
 }
 
 function probeStatusHtml() {
@@ -387,9 +411,12 @@ async function load() {
       opencode_desktop_path: cfg?.opencode_desktop_path || '',
       opencode_cli_path: cfg?.opencode_cli_path || '',
       pet_skin_id: cfg?.pet_skin_id || BUILTIN_SKIN_ID,
+      pet_scale: Number.isFinite(Number(cfg?.pet_scale)) ? Number(cfg.pet_scale) : 1,
+      pet_show_bubble: cfg?.pet_show_bubble !== false,
+      pet_show_hover: cfg?.pet_show_hover !== false,
     };
     applyTheme(state.theme);
-    alwaysOnTopEl.checked = state.always_on_top;
+    syncDisplayControls();
     themeEl.value = state.theme;
     desktopPathEl.value = state.opencode_desktop_path;
     cliPathEl.value = state.opencode_cli_path;
@@ -479,7 +506,43 @@ probeBtn.addEventListener('click', async () => {
 
 alwaysOnTopEl.addEventListener('change', () => {
   state.always_on_top = alwaysOnTopEl.checked;
+  alwaysOnTopAppearanceEl.checked = state.always_on_top;
+  setStatus('窗口置顶将在保存设置后生效', '');
 });
+
+alwaysOnTopAppearanceEl.addEventListener('change', () => {
+  state.always_on_top = alwaysOnTopAppearanceEl.checked;
+  alwaysOnTopEl.checked = state.always_on_top;
+  setStatus('窗口置顶将在保存设置后生效', '');
+});
+
+petScaleEl.addEventListener('input', () => {
+  const value = Math.min(2, Math.max(0.5, Number(petScaleEl.value) || 1));
+  state.pet_scale = value;
+  petScaleValueEl.textContent = formatScalePercent(value);
+  setStatus('宠物大小预览（保存设置后生效）', '');
+});
+
+petBubbleEl.addEventListener('change', () => {
+  state.pet_show_bubble = petBubbleEl.checked;
+  setStatus('顶部状态气泡将在保存设置后生效', '');
+});
+
+petHoverEl.addEventListener('change', () => {
+  state.pet_show_hover = petHoverEl.checked;
+  setStatus('悬停信息弹窗将在保存设置后生效', '');
+});
+
+// 右键菜单/托盘切换置顶后，同步已打开设置页的复选框
+if (listen) {
+  listen('topmost-changed', (event) => {
+    const pinned = event.payload?.always_on_top;
+    if (typeof pinned === 'boolean') {
+      state.always_on_top = pinned;
+      syncDisplayControls();
+    }
+  }).catch(() => {});
+}
 
 themeEl.addEventListener('change', () => {
   state.theme = themeEl.value;
@@ -611,6 +674,9 @@ saveBtn.addEventListener('click', async () => {
       opencode_desktop_path: desktopPathEl.value || '',
       opencode_cli_path: cliPathEl.value || '',
       pet_skin_id: state.pet_skin_id || BUILTIN_SKIN_ID,
+      pet_scale: Math.min(2, Math.max(0.5, Number(state.pet_scale) || 1)),
+      pet_show_bubble: Boolean(state.pet_show_bubble),
+      pet_show_hover: Boolean(state.pet_show_hover),
     };
     const saved = await invoke('monitor_save_config', { config: payload });
     state = {
@@ -621,8 +687,11 @@ saveBtn.addEventListener('click', async () => {
       opencode_desktop_path: saved?.opencode_desktop_path || '',
       opencode_cli_path: saved?.opencode_cli_path || '',
       pet_skin_id: saved?.pet_skin_id || BUILTIN_SKIN_ID,
+      pet_scale: Number.isFinite(Number(saved?.pet_scale)) ? Number(saved.pet_scale) : 1,
+      pet_show_bubble: saved?.pet_show_bubble !== false,
+      pet_show_hover: saved?.pet_show_hover !== false,
     };
-    alwaysOnTopEl.checked = state.always_on_top;
+    syncDisplayControls();
     themeEl.value = state.theme;
     desktopPathEl.value = state.opencode_desktop_path;
     cliPathEl.value = state.opencode_cli_path;

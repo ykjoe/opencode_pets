@@ -146,6 +146,68 @@
       >
         <section>
           <div class="section-head">
+            <h2>宠物显示</h2>
+          </div>
+          <div class="option-card">
+            <div class="option-row">
+              <div>
+                <div class="option-title">宠物大小</div>
+                <div class="option-desc">
+                  调整桌宠的显示大小（50%–200%），窗口会围绕宠物本体自动缩放并保持在屏幕内
+                </div>
+              </div>
+              <div class="range-control">
+                <input
+                  id="opt-pet-scale"
+                  class="range-input"
+                  type="range"
+                  min="0.5"
+                  max="2"
+                  step="0.05"
+                  value="1"
+                  aria-label="宠物大小"
+                />
+                <span id="pet-scale-value" class="range-value">100%</span>
+              </div>
+            </div>
+          </div>
+          <div class="option-card">
+            <label class="option-row" for="opt-pet-bubble">
+              <div>
+                <div class="option-title">顶部任务状态气泡</div>
+                <div class="option-desc">
+                  在宠物正上方显示一行文字，实时展示 OpenCode 当前任务的状态
+                </div>
+              </div>
+              <input id="opt-pet-bubble" type="checkbox" class="switch" />
+            </label>
+          </div>
+          <div class="option-card">
+            <label class="option-row" for="opt-pet-hover">
+              <div>
+                <div class="option-title">悬停信息弹窗</div>
+                <div class="option-desc">
+                  鼠标移到宠物上时，在宠物正下方固定位置显示状态、活跃会话数和服务器地址
+                </div>
+              </div>
+              <input id="opt-pet-hover" type="checkbox" class="switch" />
+            </label>
+          </div>
+          <div class="option-card">
+            <label class="option-row" for="opt-always-on-top-appearance">
+              <div>
+                <div class="option-title">窗口置顶</div>
+                <div class="option-desc">
+                  与“基本设置”中的窗口置顶相同；右键菜单和托盘菜单也可以随时切换“置顶 / 取消置顶”
+                </div>
+              </div>
+              <input id="opt-always-on-top-appearance" type="checkbox" class="switch" />
+            </label>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
             <h2>宠物形象</h2>
             <div class="section-actions">
               <button id="btn-add-skin" class="btn small" type="button">＋ 新建自定义形象</button>

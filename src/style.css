@@ -4,6 +4,12 @@
   padding: 0;
 }
 
+:root {
+  /* 宠物显示缩放由 main.js 根据配置 pet_scale 写入；窗口逻辑尺寸由 Rust 端同步计算 */
+  --pet-scale: 1;
+  --pet-size: calc(152px * var(--pet-scale, 1));
+}
+
 html,
 body {
   width: 100%;
@@ -12,7 +18,7 @@ body {
   background: transparent;
   user-select: none;
   -webkit-user-select: none;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
 }
 
 body {
@@ -22,13 +28,109 @@ body {
   position: relative;
 }
 
-/* ---------- 宠物本体（大肥鱼 / DeepSeek 娘，本地资源立绘） ---------- */
+[hidden] {
+  display: none !important;
+}
+
+/* 窗口内自上而下：单行状态气泡区（34px）、宠物本体、悬停弹窗区（88px）。
+   两个区域高度与 Rust 端 pet_layout.rs 的常量保持一致。 */
+.pet-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+.status-slot {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 8px;
+}
+
+/* 宠物正上方常驻的单行任务状态气泡 */
+.status-bubble {
+  max-width: 100%;
+  margin-bottom: 4px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.status-bubble[data-behavior='working'] {
+  border-color: rgba(34, 197, 94, 0.65);
+}
+
+.status-bubble[data-behavior='busy'] {
+  border-color: rgba(245, 158, 11, 0.65);
+}
+
+.status-bubble[data-behavior='tool'] {
+  border-color: rgba(59, 130, 246, 0.7);
+}
+
+.status-bubble[data-behavior='waiting'] {
+  border-color: rgba(168, 85, 247, 0.7);
+}
+
+.status-bubble[data-behavior='error'] {
+  border-color: rgba(239, 68, 68, 0.8);
+  color: #fecaca;
+}
+
+/* 临时提示气泡：显示时覆盖在同一位置，几秒后恢复显示任务状态气泡 */
+.pet-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  z-index: 5;
+  max-width: calc(100% - 16px);
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  transform: translate(-50%, -4px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.pet-bubble.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---------- 宠物本体 ---------- */
 
 .pet {
   --mood-color: #94a3b8;
   position: relative;
-  width: 152px;
-  height: 152px;
+  flex: none;
+  width: var(--pet-size, 152px);
+  height: var(--pet-size, 152px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -46,7 +148,7 @@ body {
 
 .pet-aura {
   position: absolute;
-  inset: 12px;
+  inset: calc(var(--pet-size, 152px) * 0.08);
   border-radius: 50%;
   background: radial-gradient(circle, var(--mood-color) 0%, transparent 68%);
   opacity: 0.3;
@@ -59,8 +161,8 @@ body {
   position: absolute;
   bottom: 3px;
   left: 50%;
-  width: 58px;
-  height: 11px;
+  width: calc(58px * var(--pet-scale, 1));
+  height: calc(11px * max(0.7, var(--pet-scale, 1)));
   transform: translateX(-50%);
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.22);
@@ -71,7 +173,7 @@ body {
 .pet-char {
   position: relative;
   z-index: 1;
-  height: 148px;
+  height: calc(var(--pet-size, 152px) * 0.9737);
   width: auto;
   max-width: 100%;
   object-fit: contain;
@@ -86,9 +188,9 @@ body {
   display: none;
 }
 
-/* 内置动画为 16:9 透明视频，放大到与立绘相近的视觉大小；状态本身由动画内容表达 */
+/* 内置动画为 16:9 透明视频，高度与立绘一致；状态本身由动画内容表达 */
 .pet-video {
-  height: 148px;
+  height: calc(var(--pet-size, 152px) * 0.9737);
   width: auto;
   max-width: none;
   background: transparent;
@@ -102,10 +204,10 @@ body {
 
 .pet-zzz {
   position: absolute;
-  top: 0;
-  right: 8px;
+  top: calc(4px * var(--pet-scale, 1));
+  right: calc(8px * var(--pet-scale, 1));
   z-index: 2;
-  font-size: 14px;
+  font-size: calc(14px * var(--pet-scale, 1));
   font-weight: 700;
   color: #64748b;
   opacity: 0;
@@ -114,10 +216,10 @@ body {
 
 .pet-badge {
   position: absolute;
-  top: 0;
-  left: 8px;
+  top: calc(4px * var(--pet-scale, 1));
+  left: calc(8px * var(--pet-scale, 1));
   z-index: 2;
-  font-size: 20px;
+  font-size: calc(20px * var(--pet-scale, 1));
   line-height: 1;
   opacity: 0;
   pointer-events: none;
@@ -128,30 +230,58 @@ body {
   opacity: 1;
 }
 
-/* 临时提示气泡 */
-.pet-bubble {
-  position: fixed;
-  top: 4px;
-  left: 50%;
-  z-index: 10;
-  max-width: 150px;
-  padding: 4px 8px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(148, 163, 184, 0.4);
-  color: #f8fafc;
-  font-size: 11px;
-  line-height: 1.35;
-  text-align: center;
-  transform: translate(-50%, -6px);
-  opacity: 0;
+/* ---------- 宠物正下方的悬停信息弹窗 ---------- */
+
+.hover-slot {
+  flex: none;
+  width: 100%;
+  height: 88px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 8px 8px 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-.pet-bubble.show {
+.hover-card {
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+.hover-card.show {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
+}
+
+.hover-card-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: #e0f2fe;
+}
+
+.hover-card-meta {
+  color: #cbd5e1;
+}
+
+.hover-card-server {
+  max-width: 100%;
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- 状态机（互斥大状态）下的行为 ---------- */
