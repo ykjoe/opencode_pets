@@ -189,7 +189,7 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - First row is the auto-discovered local OpenCode (`active_server_id = null`), shown as a real table row with its probed address, version, and connection status from `monitor_probe_server(null)` (no generic “auto discover” option card). A “重新探测” button re-runs the probe.
   - User-defined server rows edit name, URL (blank = auto discovery), password (blank = read `~/.config/opencode/service.json`), can be selected as active via radio, added, or deleted.
   - The checked radio and highlighted row indicate the currently monitored server.
-- **打开 OpenCode section**: “OpenCode Desktop 地址” (`opencode_desktop_path`) and “OpenCode CLI 地址” (`opencode_cli_path`) text fields; blank means auto-guess common install locations/PATH. When empty, the placeholder shows the actual guessed path from `pet_get_launch_hints` (e.g. `留空自动使用：<path>`), or a “not found” hint if guessing failed.
+- **打开 OpenCode section**: “OpenCode Desktop 地址” (`opencode_desktop_path`) and “OpenCode CLI 地址” (`opencode_cli_path`) text fields; blank means auto-guess common install locations/PATH. When empty, the placeholder shows the actual guessed path from `pet_get_launch_hints` (the plain `<path>` itself), or a “not found” hint if guessing failed.
 - **Pet & appearance section**: “窗口置顶” toggle (`always_on_top`) and “界面主题” select (`system` / `light` / `dark`, live preview).
 - “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves, applies always-on-top and native theme to windows, and emits `config-changed`, so the pet reconnects and menu/logs/settings themes refresh without restart.
 

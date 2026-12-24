@@ -177,16 +177,16 @@ async function refreshLaunchHints() {
   try {
     const hints = await invoke('pet_get_launch_hints');
     if (hints?.desktop) {
-      desktopPathEl.placeholder = `留空自动使用：${hints.desktop}`;
-      desktopPathEl.title = `自动猜测地址：${hints.desktop}`;
+      desktopPathEl.placeholder = hints.desktop;
+      desktopPathEl.title = hints.desktop;
     } else {
-      desktopPathEl.placeholder = '留空自动查找（未找到已安装的 Desktop，可手动填写路径）';
+      desktopPathEl.placeholder = '未找到，可手动填写路径';
     }
     if (hints?.cli) {
-      cliPathEl.placeholder = `留空自动使用：${hints.cli}`;
-      cliPathEl.title = `自动猜测地址：${hints.cli}`;
+      cliPathEl.placeholder = hints.cli;
+      cliPathEl.title = hints.cli;
     } else {
-      cliPathEl.placeholder = '留空自动查找 PATH 与常见位置（未找到，可手动填写路径）';
+      cliPathEl.placeholder = '未找到，可手动填写路径';
     }
   } catch {
     // 保留静态占位提示

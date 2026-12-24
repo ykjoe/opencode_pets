@@ -118,7 +118,7 @@ Logging:
 ## Settings Window Layout
 
 - Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
-- 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Their placeholders are filled with the actual guessed path from `pet_get_launch_hints` (`留空自动使用：<path>`), or a “not found” hint when no candidate exists. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
+- 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Their placeholders are filled with the actual guessed path from `pet_get_launch_hints` (the plain path), or a “not found” hint when no candidate exists. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
 - Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
 - Save persists all fields; settings re-renders from normalized backend response and re-probes local discovery.
 
