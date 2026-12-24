@@ -6,7 +6,7 @@
 - Tauri backend commands, SSE forwarding event with generation-based resubscription, config module, logging module.
 - Floating pet window: frameless, transparent, always-on-top, skip-taskbar; pet-only UI using the bundled “大肥鱼” DeepSeek 娘 character art with behavior animations for idle/working/busy/tool/waiting/error/disconnected; drag support.
 - `打开 OpenCode`: launches OpenCode Desktop first, falls back to opening a terminal running OpenCode CLI; settings fields for both paths with auto-guessing; error only when both fail.
-- Right-click context menu window at cursor (设置, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出) and system tray (显示宠物, 设置, 退出).
+- Right-click context menu window at the exact click point (设置, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出) and system tray with an identical right-click menu (left click restores the pet); pet window has no taskbar entry while settings/logs keep theirs; periodic topmost watchdog keeps the pet above other windows when 窗口置顶 is enabled.
 - Settings window: server table with probed auto-discovered local OpenCode row + configurable servers (URL/password overrides, active selection, add/delete/save), OpenCode Desktop/CLI launch path fields, always-on-top toggle, theme select (system/light/dark).
 - Logs window: live log viewer.
 - Runtime diagnostics: in-memory + file logging with frontend log forwarding.

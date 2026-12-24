@@ -4,7 +4,7 @@ OpenCode Pets is a Tauri-based desktop electronic pet application for OpenCode. 
 
 Core tenet: `opencode_monitor` is a client terminal, not a manager. It never starts, stops, restarts, or proxies the OpenCode process.
 
-The user-facing product is a **floating pet**, not a normal application window: a small frameless, transparent, always-on-top window showing only the pet body. All controls live in a native right-click menu on the pet (settings, logs, refresh, open OpenCode, hide, quit). A system tray icon restores the pet after it is hidden and provides quit/settings access.
+The user-facing product is a **floating pet**, not a normal application window: a small frameless, transparent, always-on-top window showing only the pet body. It has no taskbar entry; only the tray icon represents the app. All controls live in a right-click popup menu on the pet (settings, logs, refresh, open OpenCode, hide, quit). The system tray restores the pet after it is hidden and its right-click menu offers the exact same entries/actions; left-clicking the tray shows the pet.
 
 ---
 
@@ -40,6 +40,7 @@ opencode_pets/
 │       ├── config.rs           # Persistent config (servers, window/theme, Desktop/CLI paths)
 │       ├── launcher.rs         # OpenCode Desktop launch + CLI-in-terminal fallback
 │       ├── menu.rs             # Right-click menu popup window, system tray, menu event handling
+│       ├── always_on_top.rs    # Periodic topmost re-assertion watchdog (no focus stealing)
 │       └── logging.rs          # In-memory + file log sink for diagnostics
 └── src/                        # Web frontend (offline-first static files)
     ├── index.html              # Floating pet page (pet body + hidden notice bubble)
@@ -128,7 +129,7 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
 
 **Location:** `src-tauri/src/`
 
-**Responsibility:** Hosts the pet, menu, settings, and logs webview windows plus the system tray; resolves which server profile to use; registers Tauri commands; dispatches menu/tray actions; calls into `opencode_monitor`; persists configuration; and launches OpenCode Desktop (or falls back to a terminal running OpenCode CLI) on explicit user request. Acts as the bridge between the Rust monitoring core and the Web frontends.
+**Responsibility:** Hosts the pet, menu, settings, and logs webview windows plus the system tray (pet window hidden from taskbar; only settings/logs windows appear there); resolves which server profile to use; registers Tauri commands; dispatches menu/tray actions; calls into `opencode_monitor`; persists configuration; and launches OpenCode Desktop (or falls back to a terminal running OpenCode CLI) on explicit user request. Acts as the bridge between the Rust monitoring core and the Web frontends.
 
 **Files:**
 - `main.rs` — Tauri application boot, logging initialization, tray initialization, global menu-event dispatch (`on_menu_event`), command registration.
@@ -138,19 +139,20 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - `monitor_get_config`, `monitor_save_config` — read/write `AppConfig`; saving applies window settings (always-on-top, native theme) and emits `config-changed` so the pet reconnects and re-subscribes.
   - `monitor_probe_server` — returns `ServerProbe { server_url, server_version, connected, error }` for a server id or `None` (auto-discovered), used by the settings table without treating connection failure as a command error.
   - `monitor_log`, `monitor_get_logs`, `monitor_get_log_path` — frontend-to-backend logging and log viewer support.
-  - `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`, `pet_get_launch_hints` — pet window lifecycle and actions. `pet_show_context_menu` positions the hidden `menu` window at the cursor (clamped to the current monitor bounds) and focuses it; `pet_menu_action` hides it and dispatches the chosen action. Settings and logs sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`); reopening an existing window shows and focuses it. `pet_open_opencode` delegates to `launcher::open_opencode` (Desktop first, CLI-in-terminal fallback); `pet_get_launch_hints` returns the auto-guessed Desktop/CLI paths (lookup only, no process spawn) for settings placeholders.
+  - `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`, `pet_get_launch_hints` — pet window lifecycle and actions. `pet_show_context_menu(clientX, clientY, dpr)` positions the hidden `menu` window exactly at the click point (clamped only when needed to the work area of the containing monitor) and focuses it; `pet_menu_action` hides it and dispatches the chosen action. Settings and logs sub-windows are created lazily on a separate thread with unique labels (`settings`, `logs`) and keep their taskbar entries; reopening an existing window shows and focuses it. `pet_open_opencode` delegates to `launcher::open_opencode` (Desktop first, CLI-in-terminal fallback); `pet_get_launch_hints` returns the auto-guessed Desktop/CLI paths (lookup only, no process spawn) for settings placeholders.
   - Connection resolution: if the selected `ServerProfile` has a non-empty `url` it is used (validated `http(s)://`), otherwise `discover_server()` runs; if it has a non-empty `password` it is used, otherwise `~/.config/opencode/service.json` is read. `server_id = None` means auto-discovery mode.
 - `config.rs` — Persistent configuration (`AppConfig`, `ServerProfile`, `ThemePreference`): load, normalize (trim fields, default names, generate stable IDs, validate URL scheme, clear dangling active reference), save with `0600` permissions on Unix. `AppConfig` also holds general app settings: `always_on_top` (default `true`), `theme` (`system`/`light`/`dark`, default `system`), `opencode_desktop_path` and `opencode_cli_path` (both blank = auto-guess). Detailed schema is in `doc/design.md`.
 - `launcher.rs` — Implements `打开 OpenCode`. Tries OpenCode Desktop first: uses `opencode_desktop_path` if set (file, directory, `.app` bundle, or Windows shortcut), otherwise guesses common install locations per platform (Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-desktop.exe`, macOS `/Applications/OpenCode.app`, Linux PATH/common dirs, WSL `/mnt/c/Users/*/AppData/Local/Programs/...`). If Desktop spawn fails, resolves the CLI from `opencode_cli_path` or guesses common locations/PATH and opens a terminal window running it (`x-terminal-emulator`/`gnome-terminal`/`xterm`… on Linux, `osascript` Terminal on macOS, `cmd /C start … cmd /K` on Windows). Only when both fail does it return an error (logged and surfaced as `pet-notice`).
 - `menu.rs` — Right-click menu popup window and system tray:
-  - The pet context menu is an independent transparent, borderless, always-on-top, taskbar-less window (`menu`, pre-created hidden from `tauri.conf.json`, page `menu.html`). It is shown at the cursor via `app.cursor_position()` and clamped to the current monitor bounds. This replaces native popup menus, which on GTK close on right-button release and misplace under scaling, and gives consistent styling cross-platform.
+  - The pet context menu is an independent transparent, borderless, always-on-top, taskbar-less window (`menu`, pre-created hidden from `tauri.conf.json`, page `menu.html`, 210×228 to exactly fit the 6 items + 2 separators). It is shown at the actual click point: the frontend `contextmenu` handler passes `clientX`/`clientY` and `devicePixelRatio` to `pet_show_context_menu`, and the backend computes physical position as main window inner position + click offset × scale (falling back to `app.cursor_position()`), then clamps only if needed to the work area of the monitor containing that point and re-asserts topmost. This replaces native popup menus, which on GTK close on right-button release and misplace under scaling, and gives consistent styling cross-platform.
   - Menu items (in `menu.html`, each with `data-action`): `设置…` (`settings`), `查看日志` (`logs`), `刷新状态` (`refresh` → emits `pet-refresh`), `打开 OpenCode` (`open_opencode`), `隐藏宠物` (`hide`), `退出` (`quit`).
   - Dismissal: the menu page hides itself on `blur` (guarded against immediate post-show blur), Esc, clicking the transparent margin, or a right-click; selecting an item calls `pet_menu_action`, which hides the menu and dispatches the action.
-  - Tray icon (`pet-tray`, embedded `icons/icon.png`): left click shows/focuses the pet window; tray menu has `显示宠物` (`pet.show`), `设置…` (`pet.settings`), `退出` (`pet.quit`), so a hidden pet can always be restored. Tray item IDs are dispatched by `handle_menu_event`.
+  - Tray icon (`pet-tray`, embedded `icons/icon.png`): left click shows/focuses the pet window; its right-click menu provides the exact same entries/actions as the pet context menu — `设置…`, `查看日志`, `刷新状态`, separator, `打开 OpenCode`, separator, `隐藏宠物`, `退出`. IDs (`pet.action.*`) are dispatched by `handle_menu_event` to the same `perform_action` helper.
   - Errors are logged and surfaced to the pet as a `pet-notice` toast.
+- `always_on_top.rs` — Periodic (600 ms) topmost watchdog while `always_on_top` is enabled: on Windows calls `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE|…)` on visible pet/menu windows, on Linux calls GTK `set_keep_above(true)` + GDK `raise()`, on macOS re-applies `set_always_on_top(true)`. It never steals focus, respects the settings toggle, and raises the menu above the pet when the menu is visible. This is needed because `set_always_on_top(true)` alone is a no-op once already set and other topmost windows can still cover the pet.
 - `logging.rs` — Runtime log sink that appends timestamped lines to an in-memory ring buffer and to `~/.local/state/opencode-pets/pets.log`, deduplicating repeated errors. Never logs secrets.
 - `capabilities/default.json` — Grants `core:default` to the `main`, `menu`, `settings`, and `logs` windows so frontend `invoke`/`listen` work.
-- `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable. Menu window: 210×276, same flags plus `visible: false`, `url: "menu.html"`. `withGlobalTauri: true`; CSP `default-src 'self'`.
+- `tauri.conf.json` — Main window: 160×160, `decorations: false`, `transparent: true`, `alwaysOnTop: true`, `skipTaskbar: true`, `shadow: false`, non-resizable, non-maximizable, non-minimizable. Menu window: 210×228, same flags plus `visible: false`, `url: "menu.html"`. `withGlobalTauri: true`; CSP `default-src 'self'`. Runtime also enforces `set_skip_taskbar(true)` on `main`/`menu` and `set_skip_taskbar(false)` on lazily created `settings`/`logs`, so the pet has only the tray icon while the settings/logs windows keep their taskbar entries.
 
 **Inputs:** Tauri commands from frontends, native menu/tray events, config file on disk.
 **Outputs:** `MonitorState`, conversation list, config, logs, Tauri events (`monitor-event`, `pet-refresh`, `pet-notice`, `config-changed`), tray menu, sub-windows, Desktop/CLI client launch.
@@ -173,13 +175,13 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - `idle` — slow float with floating `z Z`.
 - Hover tooltip (`title`) shows behavior text, active/total counts, and server URL; otherwise no text is displayed.
 - Left mouse button drags the window (`pet_start_dragging` → `window.start_dragging()`), with a short squash animation on press.
-- Right-click prevents the web context menu and invokes `pet_show_context_menu`, which shows the separate `menu` popup window at the cursor (so it is not clipped by the small transparent pet window).
+- Right-click prevents the web context menu and invokes `pet_show_context_menu` with the click point (`clientX`/`clientY`/`dpr`), which shows the separate `menu` popup window exactly at the click (clamped only when needed to stay inside the monitor work area; not clipped by the small transparent pet window).
 - Listens for `monitor-event` (filtered by `server_id`), `pet-refresh`, `pet-notice` (temporary bubble), and `config-changed` (reload config → refresh → resubscribe SSE).
 - Initializes by loading the active server ID from config, refreshing state, subscribing to SSE, and starting a 5-second polling fallback timer.
 - `tauri.js` centralizes lookup of `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen`.
 
 **Context menu window (`menu.html`, `menu.css`, `menu.js`):**
-- Pre-created hidden transparent window (`menu`) with a rounded themed menu card (light/dark via `data-theme`) and 6 action buttons plus separators; sized 210×276 to fit all items.
+- Pre-created hidden transparent window (`menu`) with a rounded themed menu card (light/dark via `data-theme`) and 6 action buttons plus separators; sized 210×228 to fit all items with no empty bottom margin.
 - Positioned by the backend at the cursor and clamped to monitor bounds so it never opens off-screen; focused on show so clicking elsewhere triggers `blur` and closes it.
 - Clicking an item invokes `pet_menu_action` with the action name; the backend hides the window first, then performs it.
 
@@ -191,7 +193,7 @@ Data flows from the user through the floating pet UI and Tauri backend into `ope
   - The checked radio and highlighted row indicate the currently monitored server.
 - **打开 OpenCode section**: “OpenCode Desktop 地址” (`opencode_desktop_path`) and “OpenCode CLI 地址” (`opencode_cli_path`) text fields; blank means auto-guess common install locations/PATH. When empty, the placeholder shows the actual guessed path from `pet_get_launch_hints` (the plain `<path>` itself), or a “not found” hint if guessing failed.
 - **Pet & appearance section**: “窗口置顶” toggle (`always_on_top`) and “界面主题” select (`system` / `light` / `dark`, live preview).
-- “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves, applies always-on-top and native theme to windows, and emits `config-changed`, so the pet reconnects and menu/logs/settings themes refresh without restart.
+- “保存设置” sends the whole config via `monitor_save_config`; backend normalizes/saves, applies always-on-top (including enabling/disabling the topmost watchdog), taskbar flags and native theme to windows, and emits `config-changed`, so the pet reconnects and menu/logs/settings themes refresh without restart.
 
 **Logs window (`logs.html`, `logs.js`):**
 - Opened from `查看日志` (`logs.html`, label `logs`), normal decorated window, themed via `data-theme`. Shows log file path and live in-memory logs, refreshing every second, with a manual refresh button.
@@ -250,7 +252,7 @@ On network error, authentication failure, or server not running: degrade gracefu
 | Tauri backend ↔ pet frontend | Tauri IPC (invoke + listen) | Commands: `monitor_init`, `monitor_poll_state`, `monitor_get_conversations`, `monitor_subscribe_events`, `monitor_unsubscribe_events`, `monitor_get_config`, `monitor_save_config`, `monitor_log`, `monitor_get_logs`, `monitor_get_log_path`, `pet_show_context_menu`, `pet_hide_menu`, `pet_menu_action`, `pet_start_dragging`, `pet_hide`, `pet_quit`, `pet_open_settings`, `pet_open_logs`, `pet_open_opencode`; Events: `monitor-event`, `pet-refresh`, `pet-notice`, `config-changed` |
 | Tauri backend ↔ context menu window | Tauri IPC (invoke + listen) | Commands: `pet_menu_action`, `pet_hide_menu`; Event: `menu-shown` |
 | Tauri backend ↔ settings/logs frontends | Tauri IPC (invoke) | Settings: `monitor_get_config`, `monitor_save_config`, `monitor_probe_server`, `pet_get_launch_hints`; Logs: `monitor_get_logs`, `monitor_get_log_path` |
-| Tray menu ↔ backend | Tauri menu events | Single global handler in `main.rs` dispatches tray IDs defined in `menu.rs` |
+| Tray menu ↔ backend | Tauri menu events | Single global handler in `main.rs` dispatches `pet.action.*` tray IDs defined in `menu.rs` to `perform_action` (same actions as the pet popup menu) |
 | Backend ↔ config file | Filesystem JSON | `$XDG_CONFIG_HOME/opencode-pets/config.json` (default `~/.config/opencode-pets/config.json`) |
 | Backend ↔ OpenCode Desktop / CLI | Process spawn on user action | User-initiated `打开 OpenCode` only; Desktop first, terminal CLI fallback; error only if both fail |
 
@@ -286,7 +288,8 @@ The current UI shows one pet driven by the active server profile. The data layer
 - **No secret logging**: Runtime logs never contain the authentication password.
 - **Credential storage**: The password field in `~/.config/opencode-pets/config.json` is stored in plain text (best-effort `0600` on Unix). Leaving it blank is recommended so credentials stay in `~/.config/opencode/service.json`.
 - **CSP**: `default-src 'self'`; all scripts are local module files, no CDN or inline scripts.
-- **Menu window bound to monitor**: The popup menu window is positioned within the current monitor bounds and hidden on focus loss, so it cannot linger above other applications.
+- **Menu window bound to monitor**: The popup menu window opens exactly at the click point, is clamped only as needed to the work area of the monitor containing that point, and is hidden on focus loss, so it cannot linger above other applications.
+- **Always-on-top durability**: Because OS topmost flags do not prevent other topmost/privileged windows from covering the pet and repeated `set_always_on_top(true)` calls may be no-ops, a low-frequency watchdog re-asserts topmost without stealing focus while the setting is enabled.
 
 ---
 

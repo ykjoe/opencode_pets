@@ -217,11 +217,15 @@ petEl.addEventListener('mousedown', (e) => {
   });
 });
 
-// 右键弹出原生菜单（设置 / 日志 / 刷新 / 打开 OpenCode / 隐藏 / 退出）
+// 右键在点击位置弹出菜单（设置 / 日志 / 刷新 / 打开 OpenCode / 隐藏 / 退出）
 document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   hideBubble();
-  safeInvoke('pet_show_context_menu').catch((err) => {
+  safeInvoke('pet_show_context_menu', {
+    clientX: e.clientX,
+    clientY: e.clientY,
+    dpr: window.devicePixelRatio || 1,
+  }).catch((err) => {
     console.error('[OpenCode Pets] 弹出菜单失败:', err);
     uiLog('ERROR', `pet_show_context_menu 失败: ${err}`);
   });

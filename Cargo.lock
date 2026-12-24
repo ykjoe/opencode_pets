@@ -2172,11 +2172,13 @@ name = "opencode-pets-tauri"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gtk",
  "opencode_monitor",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]

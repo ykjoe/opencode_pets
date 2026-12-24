@@ -214,12 +214,13 @@ fn desktop_candidates() -> Vec<PathBuf> {
             }
         }
         for root in program_files.into_iter().flatten() {
+            let root = PathBuf::from(root);
             for rel in [
                 r"OpenCode\OpenCode.exe",
                 r"OpenCode Desktop\OpenCode.exe",
                 r"opencode-desktop\opencode-desktop.exe",
             ] {
-                let p = PathBuf::from(root).join(rel);
+                let p = root.join(rel);
                 if p.is_file() {
                     out.push(p);
                 }

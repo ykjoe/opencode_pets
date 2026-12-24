@@ -2,11 +2,11 @@
 
 ## Product Shape
 
-- The only always-visible UI is the pet body inside a frameless, transparent, always-on-top, taskbar-less window (160×160). No header, dashboard, panels, or background decoration.
+- The only always-visible UI is the pet body inside a frameless, transparent, always-on-top, taskbar-less window (160×160). No header, dashboard, panels, or background decoration. The pet has no taskbar entry; only the tray icon represents the app. Settings/logs windows are normal taskbar windows.
 - All actions are in a right-click popup menu on the pet: 设置…, 查看日志, 刷新状态, 打开 OpenCode, 隐藏宠物, 退出.
-- The context menu is its own pre-created hidden transparent window (`menu`, `menu.html`, 210×276, always-on-top, no decorations/taskbar), shown at the cursor and clamped to the current monitor bounds. It is NOT a native popup menu (GTK closed native popups on right-button release and misplaced them under scaling). It hides on blur (250 ms post-show guard), Esc, clicking the transparent margin, right-click, or any action click.
+- The context menu is its own pre-created hidden transparent window (`menu`, `menu.html`, 210×228, always-on-top, no decorations/taskbar), shown at the actual click point and clamped only when necessary to the work area of the monitor containing that point. It is NOT a native popup menu (GTK closed native popups on right-button release and misplaced them under scaling). It hides on blur (250 ms post-show guard), Esc, clicking the transparent margin, right-click, or any action click.
 - Settings and logs open as separate normal decorated windows (`settings.html`, `logs.html`) created lazily by the Rust backend.
-- Hiding the pet hides the main window; the system tray icon restores it and offers 显示宠物 / 设置… / 退出.
+- Hiding the pet hides the main window; the system tray icon's left click restores it, and its right-click menu is identical to the pet context menu: 设置… / 查看日志 / 刷新状态 / 打开 OpenCode / 隐藏宠物 / 退出.
 
 ## Configuration File
 
@@ -25,7 +25,7 @@
   }
   ```
 - `active_server_id = null` (or referencing a deleted server) means the auto-discovered local OpenCode is selected.
-- `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save.
+- `always_on_top` (default `true`) is applied to the main pet window via `set_always_on_top` on startup and on save, and gates the periodic topmost watchdog (`always_on_top.rs`, 600 ms, Windows `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)`, Linux GTK `keep_above` + `raise`, macOS `set_always_on_top`) that re-asserts topmost above other windows without stealing focus.
 - `theme` is `system | light | dark` (default `system`); applied via CSS `data-theme` on menu/settings/logs pages and `window.set_theme` for native decorations.
 - `opencode_desktop_path` / `opencode_cli_path` are trimmed; blank means auto-guess on `打开 OpenCode`. Desktop path may be an executable, an install directory, or a `.app` bundle / Windows shortcut; CLI path may be a full path or a command name resolved through `PATH`.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
@@ -73,7 +73,7 @@ Monitoring (all take optional `serverId`; `null` = auto-discovery):
 
 Config:
 - `monitor_get_config`: returns `AppConfig`.
-- `monitor_save_config`: normalizes + saves; applies always-on-top and native theme to windows; emits `config-changed` to all windows.
+- `monitor_save_config`: normalizes + saves; applies always-on-top (including watchdog enable/disable), taskbar flags and native theme to windows; emits `config-changed` to all windows.
 - `monitor_probe_server(server_id?)`: returns `ServerProbe { server_url, server_version, connected, error }`; never errors on connection failure so the settings table can show status.
 
 Pet/window:
@@ -95,9 +95,9 @@ Logging:
 
 ## Menu & Tray
 
-- Context menu window: label `menu`, page `menu.html`, pre-created hidden via `tauri.conf.json`, shown at cursor (`app.cursor_position()`), clamped by the main window's current monitor size/position, focused, and sent a `menu-shown` event for the blur guard. Triggered by `contextmenu` on the pet → `pet_show_context_menu`.
+- Context menu window: label `menu`, page `menu.html`, pre-created hidden via `tauri.conf.json`, shown at the click point. Triggered by `contextmenu` on the pet → `pet_show_context_menu(clientX, clientY, dpr)`; backend computes `main.inner_position + client * dpr` (falling back to `app.cursor_position()`), clamps to the work area of the monitor containing the point, focuses, re-asserts topmost, and sends a `menu-shown` event for the blur guard. The menu window height is 228 logical px so the card fills it exactly (no transparent dead bottom area).
 - Menu actions (frontend `data-action`): `settings`, `logs`, `refresh`, `open_opencode`, `hide`, `quit` → `pet_menu_action`.
-- Tray IDs: `pet.show`, `pet.settings`, `pet.quit`; tray left click shows/focuses `main`; dispatched through the same `perform_action` helper.
+- Tray IDs: `pet.action.settings`, `pet.action.logs`, `pet.action.refresh`, `pet.action.open_opencode`, `pet.action.hide`, `pet.action.quit`; tray left click shows/focuses `main`; right-click native tray menu has the same entries as the pet menu and dispatches through the same `perform_action` helper.
 - `refresh` emits `pet-refresh`; `hide` hides `main`; errors from open actions are logged and emitted as `pet-notice`.
 
 ## Logging

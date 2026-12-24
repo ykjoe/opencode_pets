@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod always_on_top;
 mod commands;
 mod config;
 mod launcher;
@@ -13,6 +14,7 @@ fn main() {
         .setup(|app| {
             let cfg = config::load_config();
             commands::apply_window_settings(app.handle(), &cfg);
+            always_on_top::start(app.handle());
             if let Err(e) = menu::setup_tray(app.handle()) {
                 logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
             }

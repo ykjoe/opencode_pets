@@ -294,8 +294,14 @@ pub fn monitor_probe_server(server_id: Option<String>) -> Result<ServerProbe, St
 
 /// 把配置中的窗口相关设置应用到当前所有窗口。
 pub fn apply_window_settings(app: &AppHandle, cfg: &AppConfig) {
+    crate::always_on_top::set_enabled(cfg.always_on_top);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.set_always_on_top(cfg.always_on_top);
+        // 宠物只保留托盘标识，不出现在任务栏；设置/日志窗口仍正常显示任务栏图标。
+        let _ = main.set_skip_taskbar(true);
+    }
+    if let Some(menu) = app.get_webview_window(crate::menu::MENU_WINDOW_LABEL) {
+        let _ = menu.set_skip_taskbar(true);
     }
     let theme = theme_to_tauri(cfg.theme);
     for label in ["main", "menu", "settings", "logs"] {
@@ -336,8 +342,13 @@ pub fn monitor_get_log_path() -> Result<String, String> {
 
 /// 在鼠标位置弹出右键菜单窗口。
 #[command]
-pub fn pet_show_context_menu(app: AppHandle) -> Result<(), String> {
-    crate::menu::show_context_menu(&app)
+pub fn pet_show_context_menu(
+    app: AppHandle,
+    client_x: Option<f64>,
+    client_y: Option<f64>,
+    dpr: Option<f64>,
+) -> Result<(), String> {
+    crate::menu::show_context_menu(&app, client_x, client_y, dpr)
 }
 
 /// 隐藏右键菜单窗口（点击外部、按 Esc 或失焦时由菜单页面调用）。
@@ -447,8 +458,10 @@ pub fn open_logs_window(app: &AppHandle) -> Result<(), String> {
 /// 显示主宠物窗口。
 pub fn show_pet_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(true);
         let _ = window.show();
         let _ = window.set_focus();
+        crate::always_on_top::promote(&window);
     }
 }
 
@@ -461,6 +474,7 @@ fn open_sub_window(
     height: f64,
 ) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(label) {
+        let _ = window.set_skip_taskbar(false);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -485,6 +499,7 @@ fn open_sub_window(
         match result {
             Ok(window) => {
                 let cfg = config::load_config();
+                let _ = window.set_skip_taskbar(false);
                 let _ = window.set_theme(theme_to_tauri(cfg.theme));
                 let _ = window.set_focus();
                 logging::log("INFO", format!("已打开窗口: {label}"));
