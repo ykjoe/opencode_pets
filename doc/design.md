@@ -83,6 +83,7 @@ Pet/window:
 - `pet_start_dragging`: starts window drag.
 - `pet_hide`, `pet_quit`.
 - `pet_open_settings`, `pet_open_logs`: show/focus or lazily create `settings`/`logs` windows on a separate thread (avoids Windows WebView2 sync-command deadlock).
+- `pet_get_launch_hints`: returns `{ desktop, cli }` guessed paths for settings placeholders (lookup only, never spawns).
 - `pet_open_opencode`: launches OpenCode client: Desktop first (configured `opencode_desktop_path`, else guessed), then CLI in a new terminal window (configured `opencode_cli_path`, else guessed); returns error only if both fail. Does not depend on the monitored server being reachable and does not open a browser.
   - Desktop guesses: Windows `%LOCALAPPDATA%\\Programs\\ai.opencode.desktop\\opencode-desktop.exe` and similar Program Files/`opencode-desktop` paths; macOS `/Applications/OpenCode.app`; Linux `opencode-desktop` in PATH plus common dirs; WSL scans `/mnt/c/Users/*/AppData/Local/Programs/...`.
   - CLI guesses: `~/.opencode/bin/opencode`, `~/.local/bin/opencode`, `~/.bun/bin/opencode`, `/usr/local/bin/opencode`, `/usr/bin/opencode`, PATH; Windows `%USERPROFILE%\\.opencode\\bin\\opencode.exe`, `%APPDATA%\\npm\\opencode.cmd`, PATH with PATHEXT.
@@ -117,7 +118,7 @@ Logging:
 ## Settings Window Layout
 
 - Server table: header row (selection, 名称, 地址, 密码, 状态/版本, 操作). First row is the auto-discovered local OpenCode with probed URL/version/status (no separate “auto discover” description card); following rows are editable configured servers. Checked radio + highlighted row = current server. “重新探测” re-probes local discovery.
-- 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
+- 打开 OpenCode: “OpenCode Desktop 地址” and “OpenCode CLI 地址” inputs (`opencode_desktop_path`, `opencode_cli_path`); blank = auto-guess. Their placeholders are filled with the actual guessed path from `pet_get_launch_hints` (`留空自动使用：<path>`), or a “not found” hint when no candidate exists. Hint explains Desktop-first, CLI-terminal fallback, failure only when both fail.
 - Pet & appearance: “窗口置顶” checkbox (`always_on_top`) and “界面主题” select (`system`/`light`/`dark`, live preview).
 - Save persists all fields; settings re-renders from normalized backend response and re-probes local discovery.
 

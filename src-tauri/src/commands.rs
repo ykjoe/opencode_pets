@@ -394,6 +394,25 @@ pub fn pet_open_opencode() -> Result<(), String> {
     crate::launcher::open_opencode(&config).map(|_| ())
 }
 
+/// 自动猜测的 Desktop / CLI 路径，供设置页在输入框为空时作为占位提示。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LaunchPathHints {
+    /// 猜到的 OpenCode Desktop 路径；未找到时为空。
+    pub desktop: Option<String>,
+    /// 猜到的 OpenCode CLI 路径；未找到时为空。
+    pub cli: Option<String>,
+}
+
+/// 获取设置页占位提示用的自动猜测路径（只查找，不启动任何进程）。
+#[command]
+pub fn pet_get_launch_hints() -> LaunchPathHints {
+    LaunchPathHints {
+        desktop: crate::launcher::guessed_desktop_path()
+            .map(|path| path.to_string_lossy().to_string()),
+        cli: crate::launcher::guessed_cli_path().map(|path| path.to_string_lossy().to_string()),
+    }
+}
+
 // ---------- 窗口与系统操作辅助函数 ----------
 
 /// 设置窗口标签。

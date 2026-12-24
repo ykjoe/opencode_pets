@@ -42,6 +42,7 @@ fn main() {
             commands::pet_open_settings,
             commands::pet_open_logs,
             commands::pet_open_opencode,
+            commands::pet_get_launch_hints,
         ])
         .run(tauri::generate_context!());
 

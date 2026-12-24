@@ -51,6 +51,29 @@ pub fn open_opencode(config: &AppConfig) -> Result<LaunchMethod, String> {
     }
 }
 
+/// 设置页占位提示用：返回自动猜到的 OpenCode Desktop 路径（只查找，不启动）。
+pub fn guessed_desktop_path() -> Option<PathBuf> {
+    for candidate in desktop_candidates() {
+        for path in expand_desktop_candidate(&candidate) {
+            if path.exists() {
+                return Some(path);
+            }
+            // 裸命令名（如 PATH 中的 opencode-desktop）在候选列表中不存在对应文件
+            if path.components().count() == 1
+                && let Some(found) = find_in_path(&path.to_string_lossy())
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// 设置页占位提示用：返回自动猜到的 OpenCode CLI 路径（只查找，不执行）。
+pub fn guessed_cli_path() -> Option<PathBuf> {
+    find_guessed_cli()
+}
+
 /// 清理路径输入：去空白、去成对引号、展开 `~/`。
 fn clean_path(input: &str) -> String {
     let trimmed = input.trim();

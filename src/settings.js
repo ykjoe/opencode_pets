@@ -168,7 +168,29 @@ async function load() {
     setStatus(`读取配置失败：${e}`, 'err');
     return;
   }
+  await refreshLaunchHints();
   await probeAuto();
+}
+
+// 输入框为空时，用后端实际猜到的地址作为占位提示
+async function refreshLaunchHints() {
+  try {
+    const hints = await invoke('pet_get_launch_hints');
+    if (hints?.desktop) {
+      desktopPathEl.placeholder = `留空自动使用：${hints.desktop}`;
+      desktopPathEl.title = `自动猜测地址：${hints.desktop}`;
+    } else {
+      desktopPathEl.placeholder = '留空自动查找（未找到已安装的 Desktop，可手动填写路径）';
+    }
+    if (hints?.cli) {
+      cliPathEl.placeholder = `留空自动使用：${hints.cli}`;
+      cliPathEl.title = `自动猜测地址：${hints.cli}`;
+    } else {
+      cliPathEl.placeholder = '留空自动查找 PATH 与常见位置（未找到，可手动填写路径）';
+    }
+  } catch {
+    // 保留静态占位提示
+  }
 }
 
 // 输入框内容变化：仅更新本地状态，不重绘（避免输入时失去焦点）
@@ -268,6 +290,7 @@ saveBtn.addEventListener('click', async () => {
     applyTheme(state.theme);
     render();
     setStatus('已保存，宠物正在重新连接…', 'ok');
+    await refreshLaunchHints();
     await probeAuto();
   } catch (e) {
     setStatus(`保存失败：${e}`, 'err');
