@@ -8,7 +8,6 @@ import { WebmPlayer } from './webm-player.js';
 const { invoke, listen } = getTauriAPI();
 
 const petEl = document.getElementById('pet');
-const petBadgeEl = document.getElementById('pet-badge');
 const statusBubbleEl = document.getElementById('status-bubble');
 const petBubbleEl = document.getElementById('pet-bubble');
 const hoverSlotEl = document.getElementById('hover-slot');
@@ -50,15 +49,15 @@ if (petCanvasEl) {
 // 宠物显示配置：大小缩放、顶部状态气泡、底部悬停弹窗
 let petDisplay = { scale: 1, showBubble: true, showHover: true };
 
-// 互斥大状态：立绘动画、光晕颜色与状态徽章由 style.css 中对应的 behavior-* 类切换
+// 互斥大状态：立绘动作完全由内置 WebM/GIF 动画表达，状态颜色只用于上方气泡边缘
 const BEHAVIORS = {
-  disconnected: { text: '找不到 OpenCode', badge: '' },
-  error: { text: '出错了！', badge: '💢' },
-  busy: { text: '好忙呀…', badge: '💫' },
-  tool: { text: '调用工具中', badge: '🔧' },
-  waiting: { text: '等你回复', badge: '❓' },
-  working: { text: '工作中', badge: '✨' },
-  idle: { text: '空闲', badge: '' },
+  disconnected: { text: '找不到 OpenCode' },
+  error: { text: '出错了！' },
+  busy: { text: '好忙呀…' },
+  tool: { text: '调用工具中' },
+  waiting: { text: '等你回复' },
+  working: { text: '工作中' },
+  idle: { text: '空闲' },
 };
 
 // ---------- Tauri 调用辅助 ----------
@@ -294,8 +293,6 @@ function applyBehavior(behavior, state) {
   );
   petEl.classList.add(`behavior-${behavior}`);
   updateSkinMedia(currentBehavior);
-  petBadgeEl.textContent = info.badge || '';
-  petBadgeEl.className = info.badge ? 'pet-badge show' : 'pet-badge';
 
   // 正上方常驻的单行状态气泡
   if (statusBubbleEl) {
