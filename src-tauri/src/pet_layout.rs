@@ -1,20 +1,25 @@
 //! 宠物悬浮窗口的布局计算与缩放应用。
 //!
-//! 窗口内从上到下依次是：正上方的单行任务状态气泡（固定高度）、宠物本体、正下方的悬停
-//! 信息弹窗（固定高度）。前端用同一套 `--pet-scale` 缩放宠物盒，后端按这里的常量计算窗口
-//! 逻辑尺寸；缩放变化时以「宠物本体中心」为锚点调整窗口位置与大小，避免宠物在屏幕上跳动。
-//! 宠物窗口始终 `skip_taskbar`，不在任务栏留下窗口条目，只保留托盘图标。
+//! 窗口内自上而下依次是：正上方的单行任务状态气泡（高度随气泡字号变化）、宠物本体、
+//! 正下方的悬停信息弹窗（高度随弹窗字号变化，只在弹窗实际显示时占用空间）。前端用同一套
+//! CSS 变量（`--pet-scale`、`--bubble-font-size`、`--hover-font-size`）与后端常量保持
+//! 一致；窗口尺寸或悬停状态变化时以「宠物本体中心」为锚点调整窗口位置与大小，避免宠物
+//! 在屏幕上跳动。宠物窗口始终 `skip_taskbar`，不在任务栏留下窗口条目，只保留托盘图标。
 
+use crate::config::AppConfig;
 use crate::logging;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition};
 
 /// 缩放为 1.0 时宠物盒的边长（逻辑像素，与 `style.css` 中的基准尺寸一致）。
 pub const PET_BASE_SIZE: f64 = 152.0;
-/// 宠物正上方单行状态气泡占用的高度（逻辑像素，与 `style.css` 的 `.status-slot` 一致）。
-pub const BUBBLE_AREA_HEIGHT: f64 = 34.0;
-/// 宠物正下方悬停弹窗占用的高度（逻辑像素，与 `style.css` 的 `.hover-slot` 一致）。
-pub const HOVER_AREA_HEIGHT: f64 = 88.0;
+/// 字号下限（逻辑像素）。
+pub const MIN_PET_FONT_SIZE: f64 = 8.0;
+/// 字号上限（逻辑像素）。
+pub const MAX_PET_FONT_SIZE: f64 = 28.0;
+/// 默认字号（逻辑像素）。
+pub const DEFAULT_PET_FONT_SIZE: f64 = 12.0;
 /// 宠物缩放下限（50%）。
 pub const MIN_PET_SCALE: f64 = 0.5;
 /// 宠物缩放上限（200%）。
@@ -24,8 +29,21 @@ pub const MIN_WINDOW_WIDTH: f64 = 260.0;
 /// 宠物盒两侧的额外宽度（逻辑像素），用于容纳悬停弹窗与状态气泡。
 pub const WINDOW_SIDE_EXTRA: f64 = 72.0;
 
-/// 最近一次已应用的缩放；0 表示尚未应用（首次启动时按默认 1.0 的布局计算旧中心）。
-static APPLIED_SCALE_BITS: AtomicU64 = AtomicU64::new(0);
+/// 顶部气泡区域高度公式：`ceil(font * 1.5 + 14)`（行高 1.5、上下内边距与边框）。
+const BUBBLE_AREA_FACTOR: f64 = 1.5;
+const BUBBLE_AREA_EXTRA: f64 = 14.0;
+/// 悬停弹窗区域高度公式：`ceil(font * 4.35 + 26)`（三行文字、行高 1.45、内边距与边框）。
+const HOVER_AREA_FACTOR: f64 = 4.35;
+const HOVER_AREA_EXTRA: f64 = 26.0;
+
+/// 当前悬停弹窗是否可见（由前端鼠标移入/移出宠物时切换）。
+static HOVER_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// 最近一次已应用的布局；用于计算宠物本体中心在窗口内偏移的变化。
+fn last_layout() -> &'static Mutex<Option<PetLayout>> {
+    static LAST: OnceLock<Mutex<Option<PetLayout>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
 
 /// 把缩放夹到允许范围并保留两位小数；非有限值回退为 1.0。
 pub fn normalize_pet_scale(scale: f64) -> f64 {
@@ -35,7 +53,69 @@ pub fn normalize_pet_scale(scale: f64) -> f64 {
     (scale.clamp(MIN_PET_SCALE, MAX_PET_SCALE) * 100.0).round() / 100.0
 }
 
-/// 指定缩放下的窗口逻辑尺寸与宠物本体中心。
+/// 把字号夹到允许范围并保留整数像素；非有限值回退为默认字号。
+pub fn normalize_pet_font_size(size: f64) -> f64 {
+    if !size.is_finite() {
+        return DEFAULT_PET_FONT_SIZE;
+    }
+    size.clamp(MIN_PET_FONT_SIZE, MAX_PET_FONT_SIZE).round()
+}
+
+/// 顶部状态气泡区域高度（逻辑像素）。
+pub fn bubble_area_height(font_size: f64) -> f64 {
+    (normalize_pet_font_size(font_size) * BUBBLE_AREA_FACTOR + BUBBLE_AREA_EXTRA).ceil()
+}
+
+/// 底部悬停弹窗区域高度（逻辑像素）。
+pub fn hover_area_height(font_size: f64) -> f64 {
+    (normalize_pet_font_size(font_size) * HOVER_AREA_FACTOR + HOVER_AREA_EXTRA).ceil()
+}
+
+/// 布局计算参数。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutOptions {
+    /// 宠物缩放（0.5–2.0）。
+    pub scale: f64,
+    /// 顶部气泡字号（逻辑像素）。
+    pub bubble_font_size: f64,
+    /// 底部悬停弹窗字号（逻辑像素）。
+    pub hover_font_size: f64,
+    /// 是否显示顶部状态气泡。
+    pub show_bubble: bool,
+    /// 是否启用底部悬停弹窗。
+    pub show_hover: bool,
+    /// 悬停弹窗当前是否可见（可见时才为它预留窗口高度）。
+    pub hover_visible: bool,
+}
+
+impl LayoutOptions {
+    /// 从配置与悬停可见状态构造布局参数。
+    pub fn from_config(cfg: &AppConfig, hover_visible: bool) -> Self {
+        Self {
+            scale: cfg.pet_scale,
+            bubble_font_size: cfg.pet_bubble_font_size,
+            hover_font_size: cfg.pet_hover_font_size,
+            show_bubble: cfg.pet_show_bubble,
+            show_hover: cfg.pet_show_hover,
+            hover_visible,
+        }
+    }
+}
+
+impl Default for LayoutOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            bubble_font_size: DEFAULT_PET_FONT_SIZE,
+            hover_font_size: DEFAULT_PET_FONT_SIZE,
+            show_bubble: true,
+            show_hover: true,
+            hover_visible: false,
+        }
+    }
+}
+
+/// 指定布局参数下的窗口逻辑尺寸与宠物本体中心。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PetLayout {
     /// 规范化后的缩放。
@@ -52,41 +132,54 @@ pub struct PetLayout {
     pub body_center_y: f64,
 }
 
-/// 按缩放计算窗口布局；宽度至少为 [`MIN_WINDOW_WIDTH`]，高度包含上下两个功能区域。
-pub fn layout_for_scale(scale: f64) -> PetLayout {
-    let scale = normalize_pet_scale(scale);
+/// 按布局参数计算窗口尺寸：高度 = 顶部气泡区（显示时）+ 宠物本体 + 悬停弹窗区（启用且可见时）。
+pub fn layout_for_options(options: &LayoutOptions) -> PetLayout {
+    let scale = normalize_pet_scale(options.scale);
     let body_size = (PET_BASE_SIZE * scale).round();
     let width = (body_size + WINDOW_SIDE_EXTRA)
         .max(MIN_WINDOW_WIDTH)
         .round();
-    let height = (body_size + BUBBLE_AREA_HEIGHT + HOVER_AREA_HEIGHT).round();
+    let bubble_height = if options.show_bubble {
+        bubble_area_height(options.bubble_font_size)
+    } else {
+        0.0
+    };
+    let hover_height = if options.show_hover && options.hover_visible {
+        hover_area_height(options.hover_font_size)
+    } else {
+        0.0
+    };
+    let height = (bubble_height + body_size + hover_height).round();
     PetLayout {
         scale,
         width,
         height,
         body_size,
         body_center_x: width / 2.0,
-        body_center_y: BUBBLE_AREA_HEIGHT + body_size / 2.0,
+        body_center_y: bubble_height + body_size / 2.0,
     }
 }
 
-/// 应用宠物缩放到主窗口：调整窗口大小并保持宠物本体在屏幕上的中心位置不变。
+/// 应用宠物窗口布局：调整窗口大小并保持宠物本体在屏幕上的中心位置不变。
 ///
 /// 结果会夹到窗口所在显示器的工作区内，避免放大后窗口跑出屏幕；不抢焦点、不改变
 /// `skip_taskbar`（任务栏始终不显示宠物窗口）。
-pub fn apply_pet_window_layout(app: &AppHandle, scale: f64) {
+pub fn apply_pet_window_layout(app: &AppHandle, cfg: &AppConfig) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let layout = layout_for_scale(scale);
+    let hover_visible = HOVER_VISIBLE.load(Ordering::SeqCst) && cfg.pet_show_hover;
+    let options = LayoutOptions::from_config(cfg, hover_visible);
+    let layout = layout_for_options(&options);
     let factor = window.scale_factor().unwrap_or(1.0);
 
-    // 首次应用前，配置文件中的窗口尺寸就是 1.0 缩放的布局，因此旧中心按默认布局计算。
-    let applied = f64::from_bits(APPLIED_SCALE_BITS.load(Ordering::SeqCst));
-    let old = if applied > 0.0 {
-        layout_for_scale(applied)
-    } else {
-        layout_for_scale(1.0)
+    let old = {
+        let mut slot = last_layout()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = (*slot).unwrap_or_else(|| layout_for_options(&LayoutOptions::default()));
+        *slot = Some(layout);
+        previous
     };
 
     let origin = window.outer_position().ok();
@@ -124,7 +217,22 @@ pub fn apply_pet_window_layout(app: &AppHandle, scale: f64) {
     {
         logging::log("WARN", format!("调整宠物窗口位置失败: {e}"));
     }
-    APPLIED_SCALE_BITS.store(layout.scale.to_bits(), Ordering::SeqCst);
+}
+
+/// 更新悬停弹窗可见状态并重新计算窗口高度（可见时变高，隐藏时缩回）。
+pub fn set_hover_visible(app: &AppHandle, visible: bool) {
+    let previous = HOVER_VISIBLE.swap(visible, Ordering::SeqCst);
+    if previous == visible {
+        return;
+    }
+    let cfg = crate::config::load_config();
+    apply_pet_window_layout(app, &cfg);
+}
+
+/// 由前端调用：鼠标移入/移出宠物时通知后端悬停弹窗是否可见。
+#[tauri::command]
+pub fn pet_hover_set_visible(app: AppHandle, visible: bool) {
+    set_hover_visible(&app, visible);
 }
 
 #[cfg(test)]
@@ -141,21 +249,69 @@ mod tests {
     }
 
     #[test]
-    fn layout_contains_bubble_pet_and_hover_areas() {
-        let layout = layout_for_scale(1.0);
-        assert_eq!(layout.width, 260.0);
-        assert_eq!(layout.height, 274.0);
-        assert_eq!(layout.body_size, 152.0);
-        assert_eq!(layout.body_center_y, BUBBLE_AREA_HEIGHT + 76.0);
+    fn font_size_is_clamped_rounded_and_defaulted() {
+        assert_eq!(normalize_pet_font_size(1.0), MIN_PET_FONT_SIZE);
+        assert_eq!(normalize_pet_font_size(99.0), MAX_PET_FONT_SIZE);
+        assert_eq!(normalize_pet_font_size(14.6), 15.0);
+        assert_eq!(normalize_pet_font_size(f64::NAN), DEFAULT_PET_FONT_SIZE);
+        assert_eq!(bubble_area_height(12.0), 32.0);
+        assert_eq!(hover_area_height(12.0), 79.0);
+    }
 
-        let large = layout_for_scale(2.0);
+    #[test]
+    fn layout_contains_visible_bubble_pet_and_hover_areas() {
+        let hidden_hover = LayoutOptions::default();
+        let layout = layout_for_options(&hidden_hover);
+        assert_eq!(layout.width, 260.0);
+        assert_eq!(layout.height, 184.0);
+        assert_eq!(layout.body_size, 152.0);
+        assert_eq!(layout.body_center_y, 32.0 + 76.0);
+
+        let with_hover = LayoutOptions {
+            hover_visible: true,
+            ..LayoutOptions::default()
+        };
+        let hover_layout = layout_for_options(&with_hover);
+        assert_eq!(hover_layout.height, 32.0 + 152.0 + 79.0);
+        assert_eq!(hover_layout.body_center_y, layout.body_center_y);
+
+        let large = layout_for_options(&LayoutOptions {
+            scale: 2.0,
+            hover_visible: true,
+            ..LayoutOptions::default()
+        });
         assert_eq!(large.body_size, 304.0);
         assert_eq!(large.width, 376.0);
-        assert_eq!(large.height, 426.0);
+        assert_eq!(large.height, 32.0 + 304.0 + 79.0);
 
-        let small = layout_for_scale(0.5);
+        let small = layout_for_options(&LayoutOptions {
+            scale: 0.5,
+            ..LayoutOptions::default()
+        });
         assert_eq!(small.body_size, 76.0);
         assert_eq!(small.width, MIN_WINDOW_WIDTH);
-        assert_eq!(small.height, 198.0);
+        assert_eq!(small.height, 32.0 + 76.0);
+    }
+
+    #[test]
+    fn font_size_changes_bubble_and_hover_heights_independently() {
+        let options = LayoutOptions {
+            bubble_font_size: 20.0,
+            hover_font_size: 16.0,
+            hover_visible: true,
+            ..LayoutOptions::default()
+        };
+        let layout = layout_for_options(&options);
+        assert_eq!(bubble_area_height(20.0), 44.0);
+        assert_eq!(hover_area_height(16.0), 96.0);
+        assert_eq!(layout.height, 44.0 + 152.0 + 96.0);
+
+        let no_bubble = LayoutOptions {
+            show_bubble: false,
+            ..options
+        };
+        let layout = layout_for_options(&no_bubble);
+        assert_eq!(layout.height, 152.0 + 96.0);
+        assert_eq!(layout.body_center_y, 76.0);
     }
 }

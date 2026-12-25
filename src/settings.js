@@ -20,6 +20,10 @@ const alwaysOnTopEl = document.getElementById('opt-always-on-top');
 const alwaysOnTopAppearanceEl = document.getElementById('opt-always-on-top-appearance');
 const petScaleEl = document.getElementById('opt-pet-scale');
 const petScaleValueEl = document.getElementById('pet-scale-value');
+const petBubbleFontEl = document.getElementById('opt-pet-bubble-font');
+const petBubbleFontValueEl = document.getElementById('pet-bubble-font-value');
+const petHoverFontEl = document.getElementById('opt-pet-hover-font');
+const petHoverFontValueEl = document.getElementById('pet-hover-font-value');
 const petBubbleEl = document.getElementById('opt-pet-bubble');
 const petHoverEl = document.getElementById('opt-pet-hover');
 const themeEl = document.getElementById('opt-theme');
@@ -56,6 +60,8 @@ let state = {
   pet_scale: 1,
   pet_show_bubble: true,
   pet_show_hover: true,
+  pet_bubble_font_size: 12,
+  pet_hover_font_size: 12,
 };
 
 // 用户自定义形象列表（来自后端 skins.json）
@@ -98,11 +104,23 @@ function formatScalePercent(scale) {
   return `${Math.round((Number.isFinite(value) ? value : 1) * 100)}%`;
 }
 
+function normalizeFontSize(value) {
+  const size = Number(value);
+  if (!Number.isFinite(size)) return 12;
+  return Math.round(Math.min(28, Math.max(8, size)));
+}
+
 // 把 state 中的显示配置同步到各个控件（加载、保存成功、菜单切换置顶后调用）
 function syncDisplayControls() {
   const scale = Number(state.pet_scale) || 1;
   petScaleEl.value = String(scale);
   petScaleValueEl.textContent = formatScalePercent(scale);
+  const bubbleFont = normalizeFontSize(state.pet_bubble_font_size);
+  const hoverFont = normalizeFontSize(state.pet_hover_font_size);
+  petBubbleFontEl.value = String(bubbleFont);
+  petBubbleFontValueEl.textContent = `${bubbleFont}px`;
+  petHoverFontEl.value = String(hoverFont);
+  petHoverFontValueEl.textContent = `${hoverFont}px`;
   petBubbleEl.checked = state.pet_show_bubble !== false;
   petHoverEl.checked = state.pet_show_hover !== false;
   alwaysOnTopEl.checked = Boolean(state.always_on_top);
@@ -437,6 +455,8 @@ async function load() {
       pet_scale: Number.isFinite(Number(cfg?.pet_scale)) ? Number(cfg.pet_scale) : 1,
       pet_show_bubble: cfg?.pet_show_bubble !== false,
       pet_show_hover: cfg?.pet_show_hover !== false,
+      pet_bubble_font_size: normalizeFontSize(cfg?.pet_bubble_font_size),
+      pet_hover_font_size: normalizeFontSize(cfg?.pet_hover_font_size),
     };
     applyTheme(state.theme);
     syncDisplayControls();
@@ -544,6 +564,20 @@ petScaleEl.addEventListener('input', () => {
   state.pet_scale = value;
   petScaleValueEl.textContent = formatScalePercent(value);
   setStatus('宠物大小预览（保存设置后生效）', '');
+});
+
+petBubbleFontEl.addEventListener('input', () => {
+  const value = normalizeFontSize(petBubbleFontEl.value);
+  state.pet_bubble_font_size = value;
+  petBubbleFontValueEl.textContent = `${value}px`;
+  setStatus('顶部状态气泡字号预览（保存设置后生效）', '');
+});
+
+petHoverFontEl.addEventListener('input', () => {
+  const value = normalizeFontSize(petHoverFontEl.value);
+  state.pet_hover_font_size = value;
+  petHoverFontValueEl.textContent = `${value}px`;
+  setStatus('悬停信息弹窗字号预览（保存设置后生效）', '');
 });
 
 petBubbleEl.addEventListener('change', () => {
@@ -711,6 +745,8 @@ saveBtn.addEventListener('click', async () => {
       pet_scale: Math.min(2, Math.max(0.5, Number(state.pet_scale) || 1)),
       pet_show_bubble: Boolean(state.pet_show_bubble),
       pet_show_hover: Boolean(state.pet_show_hover),
+      pet_bubble_font_size: normalizeFontSize(state.pet_bubble_font_size),
+      pet_hover_font_size: normalizeFontSize(state.pet_hover_font_size),
     };
     const saved = await invoke('monitor_save_config', { config: payload });
     state = {
@@ -724,6 +760,8 @@ saveBtn.addEventListener('click', async () => {
       pet_scale: Number.isFinite(Number(saved?.pet_scale)) ? Number(saved.pet_scale) : 1,
       pet_show_bubble: saved?.pet_show_bubble !== false,
       pet_show_hover: saved?.pet_show_hover !== false,
+      pet_bubble_font_size: normalizeFontSize(saved?.pet_bubble_font_size),
+      pet_hover_font_size: normalizeFontSize(saved?.pet_hover_font_size),
     };
     syncDisplayControls();
     themeEl.value = state.theme;

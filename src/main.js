@@ -8,13 +8,14 @@ import { WebmPlayer } from './webm-player.js';
 const { invoke, listen } = getTauriAPI();
 
 const petEl = document.getElementById('pet');
+const statusSlotEl = document.querySelector('.status-slot');
 const statusBubbleEl = document.getElementById('status-bubble');
 const petBubbleEl = document.getElementById('pet-bubble');
 const hoverSlotEl = document.getElementById('hover-slot');
 const hoverCardEl = document.getElementById('hover-card');
 const hoverCardTitleEl = document.getElementById('hover-card-title');
 const hoverCardMetaEl = document.getElementById('hover-card-meta');
-const hoverCardServerEl = document.getElementById('hover-card-server');
+const hoverCardDeviceEl = document.getElementById('hover-card-device');
 const petCanvasEl = document.getElementById('pet-canvas');
 const petImageEl = document.getElementById('pet-image');
 
@@ -46,8 +47,15 @@ if (petCanvasEl) {
     console.error('[OpenCode Pets] 初始化 WebM 播放器失败:', e);
   }
 }
-// 宠物显示配置：大小缩放、顶部状态气泡、底部悬停弹窗
-let petDisplay = { scale: 1, showBubble: true, showHover: true };
+// 宠物显示配置：大小缩放、气泡/悬停弹窗字号与开关（字号不随宠物缩放）
+let petDisplay = {
+  scale: 1,
+  showBubble: true,
+  showHover: true,
+  bubbleFontSize: 12,
+  hoverFontSize: 12,
+};
+let hoverVisible = false;
 
 // 互斥大状态：立绘动作完全由内置 WebM/GIF 动画表达，状态颜色只用于上方气泡边缘
 const BEHAVIORS = {
@@ -150,7 +158,13 @@ function statusBubbleText(behavior, state) {
   }
 }
 
-// 应用宠物显示配置：缩放通过 CSS 变量生效；气泡/悬停弹窗可按设置隐藏
+function normalizeFontSize(value, fallback = 12) {
+  const size = Number(value);
+  if (!Number.isFinite(size)) return fallback;
+  return Math.round(Math.min(28, Math.max(8, size)));
+}
+
+// 应用宠物显示配置：宠物缩放与气泡/弹窗字号分别通过 CSS 变量生效；窗口高度由后端按同套公式调整
 function applyPetDisplay(cfg) {
   const rawScale = Number(cfg?.pet_scale);
   const scale = Number.isFinite(rawScale) ? Math.min(2, Math.max(0.5, rawScale)) : 1;
@@ -158,9 +172,13 @@ function applyPetDisplay(cfg) {
     scale,
     showBubble: cfg?.pet_show_bubble !== false,
     showHover: cfg?.pet_show_hover !== false,
+    bubbleFontSize: normalizeFontSize(cfg?.pet_bubble_font_size),
+    hoverFontSize: normalizeFontSize(cfg?.pet_hover_font_size),
   };
   document.documentElement.style.setProperty('--pet-scale', String(scale));
-  if (statusBubbleEl) statusBubbleEl.hidden = !petDisplay.showBubble;
+  document.documentElement.style.setProperty('--bubble-font-size', `${petDisplay.bubbleFontSize}px`);
+  document.documentElement.style.setProperty('--hover-font-size', `${petDisplay.hoverFontSize}px`);
+  if (statusSlotEl) statusSlotEl.hidden = !petDisplay.showBubble;
   if (hoverSlotEl) hoverSlotEl.hidden = !petDisplay.showHover;
   if (!petDisplay.showHover) setHoverVisible(false);
 }
@@ -307,19 +325,26 @@ function applyBehavior(behavior, state) {
       ? `活跃 ${state.active_conversations || 0} / 共 ${state.total_conversations || 0}`
       : '右键 → 设置 可配置服务器';
   }
-  if (hoverCardServerEl) {
-    const serverText = state && state.connected ? state.server_url || '' : '';
-    hoverCardServerEl.textContent = serverText;
-    hoverCardServerEl.hidden = !serverText;
+  if (hoverCardDeviceEl) {
+    const deviceText = state && state.connected ? state.device_name || '' : '';
+    hoverCardDeviceEl.textContent = deviceText;
+    hoverCardDeviceEl.hidden = !deviceText;
   }
 }
 
-// 鼠标移到宠物上时，信息弹窗固定在宠物正下方显示（不跟随光标）
+// 鼠标移到宠物上时，信息弹窗固定在宠物正下方显示（不跟随光标），同时让窗口临时增高以容纳弹窗
 function setHoverVisible(show) {
   if (!hoverCardEl) return;
   const visible = Boolean(show) && petDisplay.showHover;
   hoverCardEl.classList.toggle('show', visible);
   hoverCardEl.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  if (hoverVisible === visible) return;
+  hoverVisible = visible;
+  if (invoke) {
+    Promise.resolve(invoke('pet_hover_set_visible', { visible })).catch((err) => {
+      console.error('[OpenCode Pets] 调整悬停弹窗窗口高度失败:', err);
+    });
+  }
 }
 
 function showBubble(message) {
@@ -430,13 +455,40 @@ async function handleConfigChanged() {
 petEl.addEventListener('mouseenter', () => setHoverVisible(true));
 petEl.addEventListener('mouseleave', () => setHoverVisible(false));
 
-// 左键按住拖动窗口；同时给出“被戳了一下”的反馈
+// 左键：拖动超过阈值才开始移动窗口，避免干扰双击打开 OpenCode；双击宠物打开 OpenCode
+let pointerDown = null;
+
 petEl.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  pointerDown = { x: e.screenX, y: e.screenY, dragging: false };
   petEl.classList.add('poked');
-  setTimeout(() => petEl.classList.remove('poked'), 180);
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!pointerDown || pointerDown.dragging) return;
+  if ((e.buttons & 1) === 0) {
+    pointerDown = null;
+    petEl.classList.remove('poked');
+    return;
+  }
+  if (Math.hypot(e.screenX - pointerDown.x, e.screenY - pointerDown.y) < 4) return;
+  pointerDown.dragging = true;
+  petEl.classList.remove('poked');
   safeInvoke('pet_start_dragging').catch((err) => {
     console.error('[OpenCode Pets] 拖动失败:', err);
+  });
+});
+
+window.addEventListener('mouseup', () => {
+  pointerDown = null;
+  petEl.classList.remove('poked');
+});
+
+petEl.addEventListener('dblclick', () => {
+  safeInvoke('pet_open_opencode').catch((err) => {
+    console.error('[OpenCode Pets] 双击打开 OpenCode 失败:', err);
+    uiLog('ERROR', `双击打开 OpenCode 失败: ${err}`);
+    showBubble('打开 OpenCode 失败，请检查设置');
   });
 });
 

@@ -103,7 +103,7 @@
             />
           </div>
           <p class="hint-text">
-            右键菜单“打开 OpenCode”会优先启动 OpenCode Desktop；找不到时尝试打开终端窗口运行 OpenCode CLI。
+            右键菜单“打开 OpenCode”或双击宠物会优先启动 OpenCode Desktop；找不到时尝试打开终端窗口运行 OpenCode CLI。
             两者都失败才会提示失败。
           </p>
         </section>
@@ -172,6 +172,52 @@
             </div>
           </div>
           <div class="option-card">
+            <div class="option-row">
+              <div>
+                <div class="option-title">顶部状态气泡字号</div>
+                <div class="option-desc">
+                  单独调整宠物上方状态气泡的文字大小（8–28px），不随宠物大小缩放；窗口高度会同步适配
+                </div>
+              </div>
+              <div class="range-control">
+                <input
+                  id="opt-pet-bubble-font"
+                  class="range-input"
+                  type="range"
+                  min="8"
+                  max="28"
+                  step="1"
+                  value="12"
+                  aria-label="顶部状态气泡字号"
+                />
+                <span id="pet-bubble-font-value" class="range-value">12px</span>
+              </div>
+            </div>
+          </div>
+          <div class="option-card">
+            <div class="option-row">
+              <div>
+                <div class="option-title">悬停信息弹窗字号</div>
+                <div class="option-desc">
+                  单独调整鼠标悬停在宠物上时下方弹窗的文字大小（8–28px），不随宠物大小缩放；弹窗出现时窗口会自动增高
+                </div>
+              </div>
+              <div class="range-control">
+                <input
+                  id="opt-pet-hover-font"
+                  class="range-input"
+                  type="range"
+                  min="8"
+                  max="28"
+                  step="1"
+                  value="12"
+                  aria-label="悬停信息弹窗字号"
+                />
+                <span id="pet-hover-font-value" class="range-value">12px</span>
+              </div>
+            </div>
+          </div>
+          <div class="option-card">
             <label class="option-row" for="opt-pet-bubble">
               <div>
                 <div class="option-title">顶部任务状态气泡</div>
@@ -187,7 +233,7 @@
               <div>
                 <div class="option-title">悬停信息弹窗</div>
                 <div class="option-desc">
-                  鼠标移到宠物上时，在宠物正下方固定位置显示状态、活跃会话数和服务器地址
+                  鼠标移到宠物上时，在宠物正下方固定位置显示状态、活跃会话数和设备名
                 </div>
               </div>
               <input id="opt-pet-hover" type="checkbox" class="switch" />

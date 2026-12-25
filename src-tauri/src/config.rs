@@ -85,6 +85,12 @@ pub struct AppConfig {
     /// 是否在宠物正下方显示悬停信息弹窗。
     #[serde(default = "default_true")]
     pub pet_show_hover: bool,
+    /// 顶部状态气泡字号（逻辑像素，8–28，默认 12）；不随宠物缩放变化。
+    #[serde(default = "default_pet_bubble_font_size")]
+    pub pet_bubble_font_size: f64,
+    /// 底部悬停弹窗字号（逻辑像素，8–28，默认 12）；不随宠物缩放变化。
+    #[serde(default = "default_pet_hover_font_size")]
+    pub pet_hover_font_size: f64,
 }
 
 fn default_skin_id() -> String {
@@ -93,6 +99,14 @@ fn default_skin_id() -> String {
 
 fn default_pet_scale() -> f64 {
     1.0
+}
+
+fn default_pet_bubble_font_size() -> f64 {
+    crate::pet_layout::DEFAULT_PET_FONT_SIZE
+}
+
+fn default_pet_hover_font_size() -> f64 {
+    crate::pet_layout::DEFAULT_PET_FONT_SIZE
 }
 
 impl Default for AppConfig {
@@ -108,6 +122,8 @@ impl Default for AppConfig {
             pet_scale: default_pet_scale(),
             pet_show_bubble: true,
             pet_show_hover: true,
+            pet_bubble_font_size: default_pet_bubble_font_size(),
+            pet_hover_font_size: default_pet_hover_font_size(),
         }
     }
 }
@@ -204,6 +220,10 @@ pub fn normalize_config(mut config: AppConfig) -> Result<AppConfig, String> {
         config.pet_skin_id = default_skin_id();
     }
     config.pet_scale = crate::pet_layout::normalize_pet_scale(config.pet_scale);
+    config.pet_bubble_font_size =
+        crate::pet_layout::normalize_pet_font_size(config.pet_bubble_font_size);
+    config.pet_hover_font_size =
+        crate::pet_layout::normalize_pet_font_size(config.pet_hover_font_size);
     config.servers = servers;
     Ok(config)
 }
@@ -319,6 +339,8 @@ mod tests {
         assert_eq!(cfg.pet_scale, 1.0);
         assert!(cfg.pet_show_bubble);
         assert!(cfg.pet_show_hover);
+        assert_eq!(cfg.pet_bubble_font_size, 12.0);
+        assert_eq!(cfg.pet_hover_font_size, 12.0);
     }
 
     #[test]
@@ -331,6 +353,27 @@ mod tests {
         let normalized = normalize_config(cfg).unwrap();
         assert_eq!(normalized.pet_scale, 2.0);
         assert_eq!(normalized.pet_skin_id, "deepseek");
+    }
+
+    #[test]
+    fn normalize_clamps_pet_font_sizes() {
+        let cfg = AppConfig {
+            pet_bubble_font_size: 99.0,
+            pet_hover_font_size: 2.0,
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_bubble_font_size, 28.0);
+        assert_eq!(normalized.pet_hover_font_size, 8.0);
+
+        let cfg = AppConfig {
+            pet_bubble_font_size: 14.6,
+            pet_hover_font_size: f64::NAN,
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_bubble_font_size, 15.0);
+        assert_eq!(normalized.pet_hover_font_size, 12.0);
     }
 
     #[test]

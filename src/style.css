@@ -8,6 +8,8 @@
   /* 宠物显示缩放由 main.js 根据配置 pet_scale 写入；窗口逻辑尺寸由 Rust 端同步计算 */
   --pet-scale: 1;
   --pet-size: calc(152px * var(--pet-scale, 1));
+  --bubble-font-size: 12px;
+  --hover-font-size: 12px;
 }
 
 html,
@@ -32,8 +34,9 @@ body {
   display: none !important;
 }
 
-/* 窗口内自上而下：单行状态气泡区（34px）、宠物本体、悬停弹窗区（88px）。
-   两个区域高度与 Rust 端 pet_layout.rs 的常量保持一致。 */
+/* 窗口内自上而下：单行状态气泡区、宠物本体、悬停弹窗区。
+   气泡区/弹窗区高度随各自字号变化（不随宠物缩放），公式与 Rust 端 pet_layout.rs 保持一致；
+   悬停弹窗区只在弹窗实际显示时由窗口布局预留高度。 */
 .pet-stage {
   width: 100%;
   height: 100%;
@@ -48,24 +51,23 @@ body {
   position: relative;
   flex: none;
   width: 100%;
-  height: 34px;
+  height: calc(var(--bubble-font-size, 12px) * 1.5 + 14px);
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: center;
-  padding: 0 8px;
+  padding: 4px 8px;
 }
 
 /* 宠物正上方常驻的单行任务状态气泡 */
 .status-bubble {
   max-width: 100%;
-  margin-bottom: 4px;
   padding: 2px 10px;
   border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.45);
   background: rgba(15, 23, 42, 0.9);
   color: #f8fafc;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--bubble-font-size, 12px);
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -106,8 +108,8 @@ body {
   background: rgba(15, 23, 42, 0.95);
   border: 1px solid rgba(56, 189, 248, 0.65);
   color: #f8fafc;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--bubble-font-size, 12px);
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -188,11 +190,11 @@ body {
 .hover-slot {
   flex: none;
   width: 100%;
-  height: 88px;
+  height: calc(var(--hover-font-size, 12px) * 4.35 + 26px);
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 8px 8px 0;
+  padding: 8px 8px 4px;
   pointer-events: none;
 }
 
@@ -203,7 +205,7 @@ body {
   border: 1px solid rgba(148, 163, 184, 0.45);
   background: rgba(15, 23, 42, 0.94);
   color: #f8fafc;
-  font-size: 11px;
+  font-size: var(--hover-font-size, 12px);
   line-height: 1.45;
   text-align: center;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
@@ -220,7 +222,6 @@ body {
 
 .hover-card-title {
   font-weight: 700;
-  font-size: 12px;
   color: #e0f2fe;
 }
 
@@ -228,10 +229,17 @@ body {
   color: #cbd5e1;
 }
 
-.hover-card-server {
+.hover-card-device {
   max-width: 100%;
   color: #94a3b8;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hover-card-title,
+.hover-card-meta {
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

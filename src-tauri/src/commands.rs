@@ -320,7 +320,7 @@ pub fn apply_window_settings(app: &AppHandle, cfg: &AppConfig) {
         // 宠物只保留托盘标识，不出现在任务栏；设置/日志窗口仍正常显示任务栏图标。
         let _ = main.set_skip_taskbar(true);
     }
-    crate::pet_layout::apply_pet_window_layout(app, cfg.pet_scale);
+    crate::pet_layout::apply_pet_window_layout(app, cfg);
     if let Some(menu) = app.get_webview_window(crate::menu::MENU_WINDOW_LABEL) {
         let _ = menu.set_skip_taskbar(true);
     }

@@ -52,6 +52,7 @@ fn main() {
             commands::pet_get_custom_skins,
             commands::pet_save_custom_skin,
             commands::pet_delete_custom_skin,
+            pet_layout::pet_hover_set_visible,
             anim::pet_anim_set_active,
         ])
         .run(tauri::generate_context!());

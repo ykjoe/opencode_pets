@@ -66,6 +66,8 @@ pub struct MonitorState {
     pub server_url: String,
     /// OpenCode 服务器版本，可能为空。
     pub server_version: Option<String>,
+    /// 服务器所在设备名（悬停弹窗展示用，可能为空）。
+    pub device_name: Option<String>,
     /// 当前活跃对话数（非 idle 状态）。
     pub active_conversations: u32,
     /// 对话总数。
@@ -116,6 +118,7 @@ impl Default for MonitorState {
             connected: false,
             server_url: String::new(),
             server_version: None,
+            device_name: None,
             active_conversations: 0,
             total_conversations: 0,
             conversations: Vec::new(),

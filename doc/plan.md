@@ -12,6 +12,8 @@
 - Logs window: live log viewer.
 - Runtime diagnostics: in-memory + file logging with frontend log forwarding.
 - Built-in WebM playback fixed without native `<video>`: bundled libav.js WASM VP9+alpha decoder (`src/vendor/libav/`, LGPL-2.1) demuxes/decodes in-page, converts YUVA420P→RGBA, crops each frame to 300×336 and draws to `<canvas>`; a Rust ~30Hz `pet-anim-tick` clock (`anim.rs`, toggled by `pet_anim_set_active`) drives time-based playback/looping so it works even where WebKitGTK page timers/rAF are suspended. CSP adds `'wasm-unsafe-eval'`; any WASM/load/decode failure falls back to the bundled GIF animations. Node regression tests in `tests/webm-player.test.mjs`.
+- SSE long-lived stream fixed by using a dedicated HTTP client with no total/read timeout (the polling client's 10-second timeout had been cutting `/api/event` off every 10s).
+- Display polish: independent 8–28px font-size settings for top status bubble and bottom hover popup (no longer tied to pet scale), dynamic window height (reserves only visible bubble/hover areas and grows/shrinks on hover), hover popup shows device name (`Ubuntu-22.04` under WSL / server hostname) instead of IP/URL, and double-clicking the pet opens OpenCode.
 - Multi-server plumbing (optional `serverId` on monitor commands, `server_id` in SSE payload) prepared for future multi-pet display.
 
 ## Next
