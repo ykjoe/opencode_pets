@@ -12,7 +12,7 @@ The user-facing product is a **floating pet**, not a normal application window: 
 
 ```
 opencode_pets/
-├── Cargo.toml                  # Root crate manifest + workspace
+├── Cargo.toml                  # Virtual workspace manifest (members: opencode_monitor + src-tauri; only binary is the Tauri app, so `cargo run` launches it)
 ├── Cargo.lock
 ├── ARCHITECTURE.md             # This document (system architecture)
 ├── AGENT.md                    # AI agent development constraints
