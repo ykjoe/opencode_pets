@@ -57,6 +57,8 @@ fn main() {
         ])
         .run(tauri::generate_context!());
 
+    always_on_top::shutdown();
+
     if let Err(e) = result {
         logging::log("ERROR", format!("Tauri 应用运行失败: {e}"));
         std::process::exit(1);
