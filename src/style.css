@@ -188,16 +188,17 @@ body {
   display: none;
 }
 
-/* 内置动画为 16:9 透明视频，高度与立绘一致；状态本身由动画内容表达 */
-.pet-video {
-  height: calc(var(--pet-size, 152px) * 0.9737);
+/* 内置 WebM 由 WASM 解码后绘制到 300×336 的裁剪画布（源帧 640×360 中截取 336 高），
+   按 16:9 原显示高度的 336/360 缩放，保持角色大小与 GIF 立绘一致 */
+.pet-canvas {
+  height: calc(var(--pet-size, 152px) * 0.9737 * 0.933333);
   width: auto;
   max-width: none;
   background: transparent;
 }
 
 /* 自定义图片仍使用下面 behavior-* 的 CSS 动画来表现状态；内置的 WebM/GIF 已有动作，不再叠加位移动画 */
-.pet.skin-builtin .pet-video,
+.pet.skin-builtin .pet-canvas,
 .pet.skin-builtin .pet-image {
   animation: none !important;
 }

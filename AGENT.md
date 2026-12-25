@@ -27,8 +27,8 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 - Logging: `tracing` in `opencode_monitor`; `crate::logging` in `src-tauri`. No `println!` debugging in commits.
 - Run `cargo fmt --all` before commit; run `cargo clippy --all-targets -- -D warnings` before build.
 - Tauri command names use `monitor_` or `pet_` prefix (`monitor_init`, `pet_open_settings`).
-- Frontend styles self-contained, no external CDN (offline-first); no inline scripts (CSP `default-src 'self'; img-src 'self' data:; media-src 'self'`).
-- Pet animations: CSS / SVG preferred, avoid heavy animation libraries and any network-hosted images (offline-first). The pet character art lives in `src/assets/` as a bundled local asset.
+- Frontend styles self-contained, no external CDN (offline-first); no inline scripts (CSP `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'`). `'wasm-unsafe-eval'` exists solely for the bundled libav.js WebM decoder; do not add remote scripts, `unsafe-eval`, or network-loaded WASM/decoders.
+- Pet animations: CSS / SVG preferred, avoid heavy animation libraries and any network-hosted images (offline-first). The built-in DeepSeek skin plays its bundled VP9+alpha WebM animations through `src/webm-player.js` + `src/vendor/libav/` (libav.js 6.11.9, LGPL-2.1) on a `<canvas>` driven by the backend's `pet-anim-tick` events (`anim.rs`); do not revert to native `<video>` (Range/alpha issues) or CDN decoders. Keep the GIF fallback working, and keep libav.js notices/licenses updated when upgrading. The pet character art lives in `src/assets/` and decoder files in `src/vendor/` as bundled local assets.
 - `打开 OpenCode` is Desktop-first with CLI-in-terminal fallback only (see `launcher.rs`); do not turn it back into opening the web UI in a browser, and do not report failure unless both paths fail.
 - Pet behavior must stay a mutually exclusive big-state machine (`behavior-*` classes derived by `behaviorForState`); do not split into overlapping state flags.
 - Commit messages: `<type>: <description>` in Chinese, e.g. `feat(monitor): add server discovery module`.

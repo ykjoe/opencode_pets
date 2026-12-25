@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod always_on_top;
+mod anim;
 mod commands;
 mod config;
 mod launcher;
@@ -17,6 +18,7 @@ fn main() {
             let cfg = config::load_config();
             commands::apply_window_settings(app.handle(), &cfg);
             always_on_top::start(app.handle());
+            anim::start(app.handle());
             if let Err(e) = menu::setup_tray(app.handle()) {
                 logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
             }
@@ -50,6 +52,7 @@ fn main() {
             commands::pet_get_custom_skins,
             commands::pet_save_custom_skin,
             commands::pet_delete_custom_skin,
+            anim::pet_anim_set_active,
         ])
         .run(tauri::generate_context!());
 

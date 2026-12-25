@@ -3,6 +3,7 @@
 
 import { getTauriAPI } from './tauri.js';
 import { BUILTIN_SKIN, BUILTIN_SKIN_ID, skinImageForState } from './skins.js';
+import { WebmPlayer } from './webm-player.js';
 
 const { invoke, listen } = getTauriAPI();
 
@@ -15,7 +16,7 @@ const hoverCardEl = document.getElementById('hover-card');
 const hoverCardTitleEl = document.getElementById('hover-card-title');
 const hoverCardMetaEl = document.getElementById('hover-card-meta');
 const hoverCardServerEl = document.getElementById('hover-card-server');
-const petVideoEl = document.getElementById('pet-video');
+const petCanvasEl = document.getElementById('pet-canvas');
 const petImageEl = document.getElementById('pet-image');
 
 // 轮询间隔（毫秒），作为 SSE 的降级方案
@@ -31,7 +32,21 @@ let activeServerId = null;
 let currentState = null;
 let currentBehavior = 'disconnected';
 let activeSkin = BUILTIN_SKIN;
-let videoFailed = false;
+// 内置 WebM 播放：WASM 解码绘制到 canvas；失败时降级到 GIF 动画
+let webmFailed = false;
+let webmSource = '';
+let animTickActive = false;
+let webmPlayer = null;
+if (petCanvasEl) {
+  try {
+    webmPlayer = new WebmPlayer({
+      canvas: petCanvasEl,
+      onError: (error) => handleWebmError(error),
+    });
+  } catch (e) {
+    console.error('[OpenCode Pets] 初始化 WebM 播放器失败:', e);
+  }
+}
 // 宠物显示配置：大小缩放、顶部状态气泡、底部悬停弹窗
 let petDisplay = { scale: 1, showBubble: true, showHover: true };
 
@@ -153,16 +168,43 @@ function applyPetDisplay(cfg) {
 
 // ---------- 宠物显示与状态 ----------
 
-// 按固定状态机为当前形象切换素材：内置形象播放对应状态的动画，
-// 自定义形象显示对应状态的图片（缺失时回退到空闲或任意已上传图片）。
+// 开关后端的动画时钟（pet-anim-tick 事件）。只在播放内置 WebM 时打开，避免无谓唤醒。
+function setAnimTickActive(active) {
+  const next = Boolean(active) && Boolean(invoke);
+  if (animTickActive === next) return;
+  animTickActive = next;
+  Promise.resolve(invoke('pet_anim_set_active', { active: next })).catch((e) => {
+    console.error('[OpenCode Pets] 切换动画时钟失败:', e);
+  });
+}
+
+// WebM 加载或解码失败：整个内置形象降级为 GIF 动画，避免宠物消失或停在半截画面。
+function handleWebmError(error) {
+  if (!activeSkin?.builtin || webmFailed) return;
+  webmFailed = true;
+  webmSource = '';
+  if (webmPlayer) webmPlayer.stop();
+  setAnimTickActive(false);
+  updateSkinMedia(currentBehavior);
+  uiLog(
+    'WARN',
+    `内置形象 WebM 解码失败，已切换到 GIF 动画回退: ${error?.message || error}`,
+  );
+}
+
+// 按固定状态机为当前形象切换素材：内置形象用内置 WASM 解码播放对应状态的 WebM，
+// 解码不可用时退回 GIF 动画；自定义形象显示对应状态的图片（缺失时回退到空闲或任意已上传图片）。
 function updateSkinMedia(behavior) {
   const state = BEHAVIORS[behavior] ? behavior : 'idle';
   if (activeSkin?.builtin) {
-    if (videoFailed) {
+    if (!webmPlayer || webmFailed) {
       const fallbackGifs = activeSkin.fallbackGifs || BUILTIN_SKIN.fallbackGifs;
       const src =
         fallbackGifs[state] || fallbackGifs.idle || './assets/deepseek.webp';
-      petVideoEl.hidden = true;
+      if (webmPlayer) webmPlayer.stop();
+      webmSource = '';
+      setAnimTickActive(false);
+      petCanvasEl.hidden = true;
       petImageEl.hidden = false;
       if (petImageEl.getAttribute('src') !== src) {
         petImageEl.src = src;
@@ -172,18 +214,28 @@ function updateSkinMedia(behavior) {
     const assets = activeSkin.assets || BUILTIN_SKIN.assets;
     const src = assets[state] || assets.idle;
     petImageEl.hidden = true;
-    petVideoEl.hidden = false;
-    if (petVideoEl.getAttribute('src') !== src) {
-      petVideoEl.src = src;
-      petVideoEl.load();
-    }
-    const playing = petVideoEl.play();
-    if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+    petCanvasEl.hidden = false;
+    setAnimTickActive(true);
+    if (webmSource === src) return;
+    webmSource = src;
+    webmPlayer
+      .play(src)
+      .then(() => {
+        if (webmSource === src) {
+          uiLog('INFO', `内置形象 WebM 播放已启用（WASM 解码）: ${state}`);
+        }
+      })
+      .catch((error) => {
+        if (webmSource !== src) return;
+        handleWebmError(error);
+      });
     return;
   }
 
-  petVideoEl.pause();
-  petVideoEl.hidden = true;
+  if (webmPlayer) webmPlayer.stop();
+  webmSource = '';
+  setAnimTickActive(false);
+  petCanvasEl.hidden = true;
   petImageEl.hidden = false;
   const src = skinImageForState(activeSkin, state) || './assets/deepseek.webp';
   if (petImageEl.getAttribute('src') !== src) {
@@ -211,7 +263,9 @@ async function loadPetSkin() {
     }
     applyPetDisplay(cfg);
     activeSkin = nextSkin;
-    videoFailed = false;
+    webmFailed = false;
+    webmSource = '';
+    if (webmPlayer) webmPlayer.stop();
     petEl.classList.toggle('skin-builtin', Boolean(activeSkin.builtin));
     petEl.classList.toggle('skin-custom', !activeSkin.builtin);
     updateSkinMedia(currentBehavior);
@@ -419,6 +473,10 @@ async function init() {
   // 先注册事件监听，避免启动阶段漏掉 SSE 推送
   try {
     await listen('monitor-event', handleMonitorEvent);
+    // 后端的动画时钟：每次 tick 按时间戳选帧并绘制（不依赖页面定时器/rAF）
+    await listen('pet-anim-tick', () => {
+      if (webmPlayer) webmPlayer.tick();
+    });
     await listen('pet-notice', (event) => {
       const message = event.payload?.message;
       if (message) showBubble(message);
@@ -443,16 +501,6 @@ async function init() {
     uiLog('ERROR', `listen 注册失败: ${e}`);
   }
 
-  if (petVideoEl) {
-    petVideoEl.addEventListener('error', () => {
-      if (!activeSkin?.builtin || videoFailed) return;
-      // 当前运行环境不支持透明 WebM 时退回 GIF 动画，避免宠物消失
-      videoFailed = true;
-      updateSkinMedia(currentBehavior);
-      uiLog('WARN', '内置形象 WebM 动画无法播放，已切换到 GIF 动画回退');
-    });
-  }
-
   await loadActiveServerId();
   await loadPetSkin();
   await refresh();
@@ -461,6 +509,8 @@ async function init() {
 
   window.addEventListener('beforeunload', () => {
     if (pollTimer) clearInterval(pollTimer);
+    if (webmPlayer) webmPlayer.stop();
+    setAnimTickActive(false);
   });
 }
 

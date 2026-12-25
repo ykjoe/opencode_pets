@@ -1,0 +1,20 @@
+Bundled WebM/VP9 decoder: libav.js (@libav.js/variant-webm-vp9) 6.11.9
+
+Project: https://github.com/Yahweasel/libav.js
+Package: https://www.npmjs.com/package/@libav.js/variant-webm-vp9
+Files (unmodified, copied from the npm package dist/):
+  libav-6.11.9.0.2-webm-vp9.wasm.mjs
+  libav-6.11.9.0.2-webm-vp9.wasm.wasm
+
+libav.js is a WebAssembly build of FFmpeg libraries (libavformat, libavcodec,
+libavutil, ...) plus libvpx. The build used here is compiled from LGPL-licensed
+FFmpeg sources and BSD-licensed libvpx sources; see the license header at the
+top of libav-6.11.9.0.2-webm-vp9.wasm.mjs for the complete list.
+
+License: GNU Lesser General Public License, version 2.1 (LGPL-2.1).
+A copy of the license text is provided in COPYING.LGPL-2.1.txt.
+Upstream license notes are provided in LICENSE.md.
+
+The decoder is bundled locally for offline use; it is loaded on demand only
+when the built-in DeepSeek skin plays its WebM animations. No network request
+is made to fetch the decoder or its WASM binary.
