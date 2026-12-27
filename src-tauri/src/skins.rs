@@ -9,7 +9,7 @@
 
 use crate::logging;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -30,7 +30,7 @@ pub const SKIN_STATES: [&str; 7] = [
 /// 允许的图片 MIME 子类型（data URL 中 `data:image/<subtype>;base64,` 的部分）。
 const ALLOWED_IMAGE_SUBTYPES: [&str; 5] = ["png", "jpeg", "jpg", "webp", "gif"];
 
-/// 单张图片 data URL 的最大长度（约 6 MB 的 base64 数据）。
+/// 单张图片 base64 载荷的最大长度（8 MB base64 约等于 6 MB 原始图片数据）。
 const MAX_IMAGE_DATA_URL_LEN: usize = 8 * 1024 * 1024;
 
 /// 一套自定义宠物形象。
@@ -68,7 +68,20 @@ pub fn load_custom_skins() -> Vec<CustomSkin> {
     };
 
     match serde_json::from_str::<Vec<CustomSkin>>(&content) {
-        Ok(skins) => skins,
+        Ok(skins) => {
+            let before = skins.len();
+            let sanitized = sanitize_loaded_skins(skins);
+            if sanitized.len() != before {
+                logging::log(
+                    "WARN",
+                    format!(
+                        "自定义形象文件中有 {} 条无效记录已被忽略 ({path:?})",
+                        before - sanitized.len()
+                    ),
+                );
+            }
+            sanitized
+        }
         Err(e) => {
             logging::log(
                 "WARN",
@@ -77,6 +90,45 @@ pub fn load_custom_skins() -> Vec<CustomSkin> {
             Vec::new()
         }
     }
+}
+
+/// 读取时清洗自定义形象：丢弃非法/保留/重复 ID、裁剪过长名称、过滤非法状态与图片条目。
+/// 手工编辑或损坏的 skins.json 不应让前端加载外链、SVG 或未知状态。
+fn sanitize_loaded_skins(skins: Vec<CustomSkin>) -> Vec<CustomSkin> {
+    let mut seen = HashSet::new();
+    skins
+        .into_iter()
+        .filter_map(|skin| sanitize_loaded_skin(skin, &mut seen))
+        .collect()
+}
+
+fn sanitize_loaded_skin(skin: CustomSkin, seen: &mut HashSet<String>) -> Option<CustomSkin> {
+    let id = skin.id.trim().to_string();
+    if !is_safe_skin_id(&id) || id == BUILTIN_SKIN_ID || !seen.insert(id.clone()) {
+        return None;
+    }
+    let mut name = skin.name.trim().to_string();
+    if name.is_empty() {
+        name = "自定义形象".to_string();
+    }
+    if name.chars().count() > 40 {
+        name = name.chars().take(40).collect();
+    }
+    let mut images = BTreeMap::new();
+    for (state, data) in skin.images {
+        let state = state.trim();
+        if !SKIN_STATES.contains(&state) {
+            continue;
+        }
+        let data = data.trim();
+        if is_supported_image_data_url(data) {
+            images.insert(state.to_string(), data.to_string());
+        }
+    }
+    if images.is_empty() {
+        return None;
+    }
+    Some(CustomSkin { id, name, images })
 }
 
 fn save_custom_skins(skins: &[CustomSkin]) -> Result<(), String> {
@@ -151,8 +203,11 @@ fn normalize_skin(mut skin: CustomSkin, existing: &[CustomSkin]) -> Result<Custo
     }
 
     skin.id = skin.id.trim().to_string();
-    if !is_safe_skin_id(&skin.id) || skin.id == BUILTIN_SKIN_ID {
-        // 空 ID、格式不合法或与内置形象重名时视为新建
+    if skin.id == BUILTIN_SKIN_ID {
+        return Err("形象 ID 不能使用内置形象的保留 ID".to_string());
+    }
+    if !is_safe_skin_id(&skin.id) {
+        // 空 ID 或格式不合法时视为新建
         skin.id = generate_skin_id(existing);
     }
 
@@ -165,6 +220,15 @@ fn normalize_skin(mut skin: CustomSkin, existing: &[CustomSkin]) -> Result<Custo
         let data = data.trim();
         if data.is_empty() {
             continue;
+        }
+        let oversized = data.starts_with("data:image/")
+            && data
+                .split_once(";base64,")
+                .is_some_and(|(_, payload)| payload.len() > MAX_IMAGE_DATA_URL_LEN);
+        if oversized {
+            return Err(format!(
+                "状态「{state}」的图片数据过大（最大约 6 MB），请压缩后再上传"
+            ));
         }
         if !is_supported_image_data_url(data) {
             return Err(format!(
@@ -244,5 +308,89 @@ mod tests {
             "https://example.com/x.png".to_string(),
         );
         assert!(normalize_skin(skin, &[]).is_err());
+    }
+
+    #[test]
+    fn normalize_rejects_builtin_id() {
+        let mut skin = sample_skin();
+        skin.id = BUILTIN_SKIN_ID.to_string();
+        assert!(normalize_skin(skin, &[]).is_err());
+    }
+
+    #[test]
+    fn normalize_rejects_svg_and_oversized_payload() {
+        let mut skin = sample_skin();
+        skin.images.insert(
+            "working".to_string(),
+            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".to_string(),
+        );
+        assert!(normalize_skin(skin, &[]).is_err());
+
+        let mut skin = sample_skin();
+        skin.images.insert(
+            "working".to_string(),
+            format!(
+                "data:image/png;base64,{}",
+                "A".repeat(MAX_IMAGE_DATA_URL_LEN + 1)
+            ),
+        );
+        let err = normalize_skin(skin, &[]).unwrap_err();
+        assert!(err.contains("过大"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn normalize_rejects_unknown_state_and_empty_images() {
+        let mut skin = sample_skin();
+        skin.images.clear();
+        assert!(normalize_skin(skin, &[]).is_err());
+
+        let mut skin = sample_skin();
+        skin.name = "x".repeat(41);
+        assert!(normalize_skin(skin, &[]).is_err());
+    }
+
+    #[test]
+    fn sanitize_loaded_skins_filters_invalid_entries() {
+        let make = |id: &str, state: &str, data: &str| {
+            let mut images = BTreeMap::new();
+            images.insert(state.to_string(), data.to_string());
+            CustomSkin {
+                id: id.to_string(),
+                name: "  ".to_string(),
+                images,
+            }
+        };
+        let skins = vec![
+            make("custom-1", "idle", "data:image/png;base64,AAAA"),
+            make("custom-1", "idle", "data:image/png;base64,BBBB"),
+            make("deepseek", "idle", "data:image/png;base64,AAAA"),
+            make("bad id!", "idle", "data:image/png;base64,AAAA"),
+            make("custom-2", "idle", "https://evil.example/x.png"),
+            make("custom-3", "unknown", "data:image/png;base64,AAAA"),
+            CustomSkin {
+                id: "custom-4".to_string(),
+                name: "名称".to_string(),
+                images: BTreeMap::from([
+                    (
+                        "idle".to_string(),
+                        "data:image/svg+xml;base64,AAAA".to_string(),
+                    ),
+                    (
+                        "working".to_string(),
+                        " data:image/webp;base64,BBBB ".to_string(),
+                    ),
+                ]),
+            },
+        ];
+        let cleaned = sanitize_loaded_skins(skins);
+        assert_eq!(cleaned.len(), 2);
+        assert_eq!(cleaned[0].id, "custom-1");
+        assert_eq!(cleaned[0].name, "自定义形象");
+        assert_eq!(cleaned[1].id, "custom-4");
+        assert_eq!(cleaned[1].images.len(), 1);
+        assert_eq!(
+            cleaned[1].images.get("working").map(String::as_str),
+            Some("data:image/webp;base64,BBBB")
+        );
     }
 }

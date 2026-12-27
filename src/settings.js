@@ -326,7 +326,7 @@ function openSkinEditor(skin, { readonly = false } = {}) {
   editorReadonly = readonly;
   editorImages = { ...(skin?.images || {}) };
   skinEditorTitleEl.textContent = readonly
-    ? `查看形象 · ${escapeHtml(skin?.name || '')}`
+    ? `查看形象 · ${skin?.name || ''}`
     : skin ? '编辑宠物形象' : '新建自定义形象';
   skinNameInputEl.value = skin?.name || '我的形象';
   skinNameInputEl.disabled = readonly;
@@ -389,9 +389,12 @@ async function fileToSkinDataUrl(file) {
     throw new Error('图片文件过大（最大 8MB）');
   }
   const original = await readFileAsDataUrl(file);
-  // 体积较小的 GIF 直接保留原图，保持动画效果
-  if (file.type === 'image/gif' && original.length <= 2.5 * 1024 * 1024) {
-    return original;
+  // GIF 保留动画：体积较小的直接保留原图，过大时明确报错而不是静默转成静态图。
+  if (file.type === 'image/gif') {
+    if (original.length <= 2.5 * 1024 * 1024) {
+      return original;
+    }
+    throw new Error('GIF 图片过大（最大约 1.8MB），请压缩后再上传');
   }
 
   const img = await loadImage(original);
@@ -591,6 +594,7 @@ petHoverEl.addEventListener('change', () => {
 });
 
 // 右键菜单/托盘切换置顶后，同步已打开设置页的复选框
+let unlistenTopmost = null;
 if (listen) {
   listen('topmost-changed', (event) => {
     const pinned = event.payload?.always_on_top;
@@ -598,8 +602,19 @@ if (listen) {
       state.always_on_top = pinned;
       syncDisplayControls();
     }
-  }).catch(() => {});
+  })
+    .then((unlisten) => {
+      unlistenTopmost = unlisten;
+    })
+    .catch(() => {});
 }
+window.addEventListener('beforeunload', () => {
+  try {
+    if (typeof unlistenTopmost === 'function') unlistenTopmost();
+  } catch {
+    // 忽略卸载阶段的事件注销错误
+  }
+});
 
 themeEl.addEventListener('change', () => {
   state.theme = themeEl.value;

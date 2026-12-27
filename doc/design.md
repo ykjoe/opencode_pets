@@ -40,22 +40,24 @@
 - `opencode_desktop_path` / `opencode_cli_path` are trimmed; blank means auto-guess on `打开 OpenCode`. Desktop path may be an executable, an install directory, or a `.app` bundle / Windows shortcut; CLI path may be a full path or a command name resolved through `PATH`.
 - Blank `url` inside a profile uses auto-discovery; blank `password` reads `~/.config/opencode/service.json`.
 - `normalize_config`: trims fields, defaults empty name to `OpenCode`, generates unique `srv-<millis>` IDs, strips trailing `/` from URL, rejects non-`http(s)://` URLs, resets dangling `active_server_id` to `null`, defaults blank `pet_skin_id` to `deepseek`, and clamps/normalizes `pet_scale` to `0.5–2.0`.
+- Deserialization is tolerant per field: wrong-typed numbers/booleans/strings/theme/server entries fall back to defaults (or are dropped) instead of discarding the whole config file, so a single corrupted field does not lose the server list.
+- `skins.json` entries are sanitized on load: invalid/reserved (`deepseek`)/duplicate IDs and unsafe or oversized image data URLs are dropped, names are trimmed/clamped, and empty skins are omitted.
 
 ## Connection Channel
 
 - Auto-discovery (dynamic port, never hardcoded):
   1. Read `$XDG_STATE_HOME/opencode/service.json` (default `~/.local/state/opencode/service.json`) field `url`.
-  2. Fallback: parse stdout of `opencode service status`.
+  2. Fallback: parse stdout of `opencode service status` (3-second timeout; the child is killed if it hangs).
   - Both failing returns a combined `Discovery` error listing both causes.
 - Auth: HTTP Basic Auth, username `opencode`, password from profile or `~/.config/opencode/service.json`.
-- Polling endpoints: `GET /api/info`, `GET /api/session`, `GET /api/session/active`.
-- Realtime endpoint: `GET /api/event` (SSE). Lines prefixed with `data: ` carry a `ServerEvent` JSON object `{id, type, data}`; `: heartbeat` comments are ignored. The SSE request uses a dedicated blocking client with a 10-second connect timeout and no total/read timeout so the long-lived stream is not cut off after the normal 10-second polling timeout.
+- Polling endpoints: `GET /api/info`, `GET /api/session`, `GET /api/session/active`. A failure of `/api/session/active` is propagated as a connection/API error rather than being treated as "all idle"; `/api/info` failure still degrades gracefully to unknown version/device.
+- Realtime endpoint: `GET /api/event` (SSE). Lines prefixed with `data:` (with or without a space; multi-line `data:` fields are joined with `\n`) carry a `ServerEvent` JSON object `{id, type, data}`; `: heartbeat` comments and non-data fields are ignored, and malformed JSON is logged and skipped. The SSE request uses a dedicated blocking client with a 10-second connect timeout and a 30-second per-operation read/idle timeout so stale subscription threads still exit periodically instead of leaking forever on an idle stream.
 - `/api/info` also provides `hostname`, used to populate `MonitorState.device_name` for the hover popup. For local loopback connections under WSL, `device_name` prefers `WSL_DISTRO_NAME` (e.g. `Ubuntu-22.04`); remote servers use the API hostname; missing info falls back to `COMPUTERNAME`/`HOSTNAME`. The raw server URL/IP is not displayed in the popup.
 
 ## Status Mapping
 
-- Session present in `/api/session/active` with type `running` -> `ConversationStatus::Running`.
-- Otherwise `outcome` of `succeeded`/empty -> `Idle`; `error`/`failed` -> `Error`; anything else -> `Idle`.
+- Session present in `/api/session/active`: `running` -> `Running`; `waiting`/`waiting_input` -> `WaitingInput`; `tool`/`tool_calling` -> `ToolCalling`; `error` -> `Error`; unknown future active types are logged and conservatively treated as `Running`. (OpenCode 2.4.x currently only emits `running`.)
+- Otherwise `outcome`: `error`/`failed` -> `Error` only when `time.updated` is within the last 10 minutes, so historical failures do not pin the pet in `error`; `succeeded`/`interrupted`/empty/unknown or older failures -> `Idle`.
 - `token_count = input + output`; `last_message_at` from `time.updated` milliseconds.
 
 ## Pet Behavior Mapping & Skins
@@ -75,7 +77,7 @@ The pet has a **fixed, mutually exclusive state machine**: exactly one `behavior
 - **Built-in skin `deepseek`**: packaged in `src/assets/skins/deepseek/` as 7 transparent VP9+alpha WebM clips (640×360, mostly 24fps, 241 frames ≈ 10.04s; `error` 118 frames ≈ 4.9s), plus matching cropped GIF animations (from `PC2005-cloud/dsh-pet`, MIT, attribution in `NOTICE.txt`) and `preview.png`. Its animations express the state entirely on their own; no aura, badge, colored filter, or CSS motion effects are applied to the pet body.
 - **Embedded WebM playback**: native `<video>` was abandoned because Tauri's asset protocol lacks byte-range support and WebKitGTK/GStreamer drops the VP9 alpha plane (rendering an opaque black rectangle). `src/webm-player.js` loads the bundled `@libav.js/variant-webm-vp9` 6.11.9 WASM decoder from `src/vendor/libav/` on first use (LGPL-2.1; `NOTICE.txt`, `LICENSE.md`, `COPYING.LGPL-2.1.txt`), fetches the WebM with same-origin `fetch`, demuxes once per URL into cached packets + copied `codecpar` (closing the demuxer and unlinking the in-memory file), and for each playback loop opens `libvpx-vp9`, sends 16-packet batches with `fin` on the last batch, and converts each decoded `AV_PIX_FMT_YUVA420P` frame (format 33: Y/U/V + full-size alpha) to RGBA using BT.601 limited-range math. The frame is cropped to `{x:152,y:0,w:300,h:336}` (covering the union of all seven clips' non-transparent areas), so the canvas backing store is 300×336. CSS displays it at `pet-size × 0.9737 × (336/360)` height with preserved aspect ratio. Decoded frames sit in a bounded queue (stop decoding at 48 queued, resume at ≤24); playback is time-based (`Math.floor(elapsed / frameMs)`, stale frames dropped) and loops by resetting the queue and starting a fresh decoder, anchoring the new loop when its first frame is ready. `frameMs` comes from the PTS span (falling back to median delta, then 1000/24). If WASM loading/demuxing/decoding/conversion fails, the player's `onError` switches the whole built-in skin to the matching bundled GIF animation (`fallbackGifs` in `skins.js`), keeping the same state; static `assets/deepseek.webp` remains the final fallback.
 - **Animation clock**: page timers (`setTimeout`/`setInterval`) and `requestAnimationFrame` can be suspended in some WebKitGTK/WSLg sessions, while Tauri event callbacks still run. `anim.rs` therefore runs a thread that emits `pet-anim-tick` to the `main` window every ~30 ms only while `pet_anim_set_active(true)` has been requested by the frontend; the `main.js` listener calls `WebmPlayer.tick()`, which computes the frame from `Date.now()` and draws via `putImageData`. Switching to a custom skin, falling back to GIF, or unloading calls `pet_anim_set_active(false)` and stops the player. `WebmPlayer.tick()` is also fully usable when ticks come from a normal event loop. Node regression tests live in `tests/webm-player.test.mjs` (`node --test tests/webm-player.test.mjs`).
-- **Custom skins**: `pet_skin_id` points at a `skins.json` entry; each state displays its uploaded image, falling back in order to `idle`, then any uploaded state image, then the static fallback. Custom static images are shown as-is without CSS motion/glow/badge effects. Small GIF uploads are preserved; larger/animated rasters are downscaled to ≤512px and encoded as WebP (or PNG).
+- **Custom skins**: `pet_skin_id` points at a `skins.json` entry; each state displays its uploaded image, falling back in order to `idle`, then any uploaded state image, then the static fallback. Custom static images are shown as-is without CSS motion/glow/badge effects. Small GIF uploads (≤2.5 MB data URL) are preserved; oversized GIFs are rejected with an explicit error instead of being silently converted to a still image; larger/animated non-GIF rasters are downscaled to ≤512px and encoded as WebP (or PNG). The frontend validates data URLs again at render time and the backend sanitizes `skins.json` on load.
 - **Top status bubble**: always shown directly above the pet (unless `pet_show_bubble = false`), one line only with ellipsis, font size `--bubble-font-size` from `pet_bubble_font_size`. Text is derived from the fixed state and `MonitorState`: `disconnected` → `未连接 OpenCode`; `error` → `任务出错：<title>` / `任务出错了`; `busy` → `忙碌中 · N 个任务同时进行`; `tool` → `调用工具：<title>` / `调用工具中`; `waiting` → `等你回复：<title>` / `等你回复`; `working` → `工作中：<title>` / `工作中`; `idle` → `空闲中 · 共 N 个会话` / `空闲中`. `<title>` is the title of a representative conversation with the matching status, truncated to 24 code points. Temporary notices (`pet-notice`, ~3.2s) overlay the same slot. Controlled by `pet_show_bubble`.
 - **Bottom hover popup**: shown when the pointer enters the pet body (unless `pet_show_hover = false`), fixed directly below the character rather than following the cursor; contains behavior text, active/total counts, and `device_name` (native `title` is not used, no IP/URL line). Hidden on mouse leave. Font size is `--hover-font-size` from `pet_hover_font_size`. Showing it calls `pet_hover_set_visible(true)` so the backend grows the window downward; hiding calls `pet_hover_set_visible(false)` to shrink it back.
 - `pet_scale` is applied through CSS variable `--pet-scale` on `<html>`; the pet box, built-in WebM canvas, and character images scale together, and the backend resizes the window to match. Bubble and hover font sizes use separate CSS variables and are independent of `pet_scale`.
@@ -83,10 +85,10 @@ The pet has a **fixed, mutually exclusive state machine**: exactly one `behavior
 ## Backend Commands
 
 Monitoring (all take optional `serverId`; `null` = auto-discovery):
-- `monitor_init` / `monitor_poll_state`: resolve, authenticate, poll full state. Every step is logged.
+- `monitor_init` / `monitor_poll_state`: resolve, authenticate, poll full state. Every step is logged. Blocking work runs on `tauri::async_runtime::spawn_blocking`; commands are async so they never block the UI thread.
 - `monitor_get_conversations`: poll and return conversations.
-- `monitor_subscribe_events`: background thread consuming SSE on a no-total-timeout Client and emitting `monitor-event` with `{ server_id, event }`; reconnects every 5 seconds on failure/EOF. Generation counter (`SSE_GENERATION`) invalidates previous threads on re-subscribe.
-- `monitor_unsubscribe_events`: increments generation to stop old threads.
+- `monitor_subscribe_events`: background thread consuming SSE on a dedicated client with a 30-second idle read timeout and emitting `monitor-event` with `{ server_id, event }`; reconnects every 5 seconds on failure/EOF. Generation counter (`SSE_GENERATION`) invalidates previous threads on re-subscribe.
+- `monitor_unsubscribe_events`: increments generation to stop old threads; the frontend calls it before resubscribing and on `beforeunload`.
 
 Animation:
 - `pet_anim_set_active(active)`: toggles the `anim.rs` clock thread. When active, the backend emits `pet-anim-tick` to the `main` window about every 30 ms (24–33 Hz range); when inactive the thread waits on a condition variable and emits nothing. No payload is required because the frontend selects frames from elapsed wall-clock time.
@@ -126,9 +128,9 @@ Logging:
 
 ## Logging
 
-- File: `~/.local/state/opencode-pets/pets.log` (respects `XDG_STATE_HOME`).
+- File: `~/.local/state/opencode-pets/pets.log` (respects `XDG_STATE_HOME`); Windows uses `%LOCALAPPDATA%\opencode-pets\pets.log`.
 - In-memory ring buffer: last 2000 lines.
-- Repeated identical errors are deduplicated via `log_once`.
+- Repeated identical errors are deduplicated via `log_once` over the last 32 distinct keys (prevents alternating A/B errors from spamming).
 - Passwords are never logged.
 
 ## Frontend Runtime
@@ -137,7 +139,9 @@ Logging:
 - Capability `core:default` on windows `main`, `menu`, `settings`, `logs`.
 - 5-second polling fallback; SSE events filtered by `server_id` and trigger immediate refresh for relevant types.
 - `config-changed` -> reload active server ID + active skin + pet display settings (scale, bubble/hover toggles, independent font sizes), refresh, resubscribe SSE.
-- `skins-changed` -> reload active skin and display config so custom skin edits/deletions and display settings apply live without reconnecting.
+- `skins-changed` -> reload active skin and display config (sequence-guarded) so custom skin edits/deletions and display settings apply live without reconnecting. WebM failure state resets only when switching to a different skin.
+- Refresh scheduling is single-flight with trailing coalescing (150 ms) and a sequence token so a stale in-flight refresh cannot overwrite state after a server switch. All `listen` unsubscribers, timers, and SSE subscription are cleaned up on `beforeunload`.
+- Pure behavior/text/refresh logic lives in `src/state.js` (no DOM/Tauri imports) and is covered by `tests/state.test.mjs` (`node --test tests/state.test.mjs`).
 - `topmost-changed` -> logged by the pet; settings updates its window-topmost checkboxes; menu refreshes the topmost label.
 - `pet-anim-tick` -> `WebmPlayer.tick()` draws the current WebM frame to `#pet-canvas` (time-based, tick-driven, independent of page timers/rAF). The pet calls `pet_anim_set_active(true)` when a built-in animation is shown and `false` when switching to a custom skin, falling back to GIF, or unloading.
 - No inline scripts; static module scripts only. CSP is `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'` (data URLs for user-uploaded skin images; local bundled assets; `'wasm-unsafe-eval'` is needed only for the bundled libav.js WebM WASM decoder). The frontend remains offline-first: libav.js and the WASM binary are embedded in `src/vendor/libav/`, and no request leaves the app for decoding.

@@ -21,6 +21,11 @@ const TICK_MS: u64 = 600;
 /// 是否启用“窗口置顶”强制保持（由配置的 `always_on_top` 同步）。
 static ALWAYS_ON_TOP_ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// 当前是否启用“窗口置顶”强制保持。
+pub fn is_enabled() -> bool {
+    ALWAYS_ON_TOP_ENABLED.load(Ordering::SeqCst)
+}
+
 /// 更新是否启用置顶保持。
 pub fn set_enabled(enabled: bool) {
     let was_enabled = ALWAYS_ON_TOP_ENABLED.swap(enabled, Ordering::SeqCst);
@@ -72,10 +77,19 @@ pub fn start(app: &AppHandle) {
 }
 
 fn enforce(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window("main")
-        && main.is_visible().unwrap_or(false)
-    {
-        raise_topmost(&main);
+    let main_visible = app
+        .get_webview_window("main")
+        .is_some_and(|main| main.is_visible().unwrap_or(false));
+    if main_visible {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            // 守护进程在宠物隐藏超过约 15 秒后会自行退出；宠物重新可见时由周期线程确保其恢复，
+            // 而不仅仅依赖 show_pet_window/promote。
+            wslg::start_watcher();
+        }
+        if let Some(main) = app.get_webview_window("main") {
+            raise_topmost(&main);
+        }
     }
     if let Some(menu) = app.get_webview_window(crate::menu::MENU_WINDOW_LABEL)
         && menu.is_visible().unwrap_or(false)

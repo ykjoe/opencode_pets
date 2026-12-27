@@ -17,7 +17,7 @@ use crate::model::{Conversation, ConversationStatus, MonitorState};
 use base64::{Engine as _, engine::general_purpose};
 use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 use tracing::{debug, error, info, warn};
@@ -41,6 +41,12 @@ const BASIC_AUTH_USER: &str = "opencode";
 
 /// 请求超时时间。
 const REQUEST_TIMEOUT_SECS: u64 = 10;
+/// SSE 长连接的空闲超时（作用在每次连接/读取操作上，而非整个流的总时长）：
+/// 无任何数据时周期性返回并检查订阅代数/取消状态，避免旧订阅线程永久阻塞泄漏；
+/// 服务端正常心跳或事件会持续重置该超时。
+const SSE_READ_TIMEOUT_SECS: u64 = 30;
+/// 失败/错误会话保留为 `Error` 状态的时间窗口（毫秒），避免历史失败让宠物永久报错。
+const RECENT_ERROR_WINDOW_MS: i64 = 10 * 60 * 1000;
 
 /// OpenCode 服务器返回的单个会话（原始 API 结构）。
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -139,7 +145,7 @@ impl MonitorClient {
             })?;
         let sse_client = Client::builder()
             .connect_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-            .timeout(None::<Duration>)
+            .timeout(Duration::from_secs(SSE_READ_TIMEOUT_SECS))
             .build()
             .map_err(|e| MonitorError::Http {
                 message: format!("failed to build SSE HTTP client: {e}"),
@@ -152,6 +158,17 @@ impl MonitorClient {
             base_url,
             password,
         })
+    }
+
+    /// 测试用：自定义 SSE 读超时，便于快速验证旧连接可退出。
+    #[cfg(test)]
+    fn with_sse_read_timeout(mut self, timeout: Duration) -> Self {
+        self.sse_client = Client::builder()
+            .connect_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+            .timeout(timeout)
+            .build()
+            .expect("build test SSE client");
+        self
     }
 
     /// 构造带认证的完整请求 URL。
@@ -225,7 +242,8 @@ impl MonitorClient {
     pub fn fetch_conversations(&self) -> Result<Vec<Conversation>, MonitorError> {
         info!("fetching conversation list");
         let resp: SessionsResponse = self.get_json(API_SESSIONS_PATH)?;
-        let active = self.fetch_active_session_ids().unwrap_or_default();
+        // 活跃会话接口失败必须向上传播为连接错误，不能静默当成“全部空闲”。
+        let active = self.fetch_active_sessions()?;
 
         let conversations: Vec<Conversation> = resp
             .data
@@ -237,14 +255,29 @@ impl MonitorClient {
         Ok(conversations)
     }
 
-    /// 获取活跃会话 ID 集合。
-    fn fetch_active_session_ids(&self) -> Result<HashSet<String>, MonitorError> {
+    /// 获取活跃会话及状态映射。
+    ///
+    /// OpenCode 2.x 目前 `/api/session/active` 的 `type` 只返回 `running`；同时兼容
+    /// 未来/其他服务端可能返回的 `waiting_input` / `tool_calling` / `error` 等类型，
+    /// 未知活跃类型保守地视为运行中。
+    fn fetch_active_sessions(&self) -> Result<HashMap<String, ConversationStatus>, MonitorError> {
         let resp: ActiveSessionsResponse = self.get_json(API_ACTIVE_SESSIONS_PATH)?;
         Ok(resp
             .data
             .into_iter()
-            .filter(|(_, info)| info.r#type == "running")
-            .map(|(id, _)| id)
+            .map(|(id, info)| {
+                let status = match info.r#type.as_str() {
+                    "running" => ConversationStatus::Running,
+                    "waiting_input" | "waiting" => ConversationStatus::WaitingInput,
+                    "tool_calling" | "tool" => ConversationStatus::ToolCalling,
+                    "error" => ConversationStatus::Error,
+                    other => {
+                        warn!(session_id = %id, status = %other, "unknown active session type; treating as running");
+                        ConversationStatus::Running
+                    }
+                };
+                (id, status)
+            })
             .collect())
     }
 
@@ -254,7 +287,7 @@ impl MonitorClient {
     /// 连接断开时返回。调用方应在单独线程中调用此方法。
     pub fn subscribe_events<F>(&self, mut callback: F) -> Result<(), MonitorError>
     where
-        F: FnMut(ServerEvent) + Send + 'static,
+        F: FnMut(ServerEvent) + Send,
     {
         let url = self.url(API_EVENT_PATH);
         info!(url, "subscribing to SSE event stream");
@@ -277,20 +310,18 @@ impl MonitorClient {
             });
         }
 
+        let mut parser = SseDataBuffer::default();
         let reader = BufReader::new(resp);
         for line in reader.lines() {
             let line = line.map_err(|e| MonitorError::Http {
                 message: format!("failed to read SSE line: {e}"),
             })?;
-
-            // SSE 格式：以 "data: " 开头的行携带 JSON 数据
-            // 空行分隔消息，以 ":" 开头的行是注释（如 heartbeat）
-            if let Some(data) = line.strip_prefix("data: ")
-                && let Ok(event) = serde_json::from_str::<ServerEvent>(data)
-            {
-                debug!(event_id = %event.id, event_type = %event.event_type, "received SSE event");
-                callback(event);
+            if let Some(data) = parser.feed_line(&line) {
+                dispatch_sse_event(&data, &mut callback);
             }
+        }
+        if let Some(data) = parser.finish() {
+            dispatch_sse_event(&data, &mut callback);
         }
 
         warn!("SSE event stream ended");
@@ -321,6 +352,56 @@ impl MonitorClient {
         };
         state.compute_active();
         Ok(state)
+    }
+}
+
+/// SSE 数据行累积器：支持 `data:`（带或不带空格）、多行 `data:` 以换行拼接，
+/// 以空行分隔一条消息；`:` 注释与 `event:`/`id:`/`retry:` 字段被忽略。
+#[derive(Default)]
+struct SseDataBuffer {
+    lines: Vec<String>,
+}
+
+impl SseDataBuffer {
+    fn feed_line(&mut self, line: &str) -> Option<String> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            return self.finish();
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix("data:") {
+            let data = rest.strip_prefix(' ').unwrap_or(rest);
+            self.lines.push(data.to_string());
+        }
+        None
+    }
+
+    fn finish(&mut self) -> Option<String> {
+        if self.lines.is_empty() {
+            return None;
+        }
+        let data = self.lines.join("\n");
+        self.lines.clear();
+        if data.trim().is_empty() {
+            None
+        } else {
+            Some(data)
+        }
+    }
+}
+
+fn dispatch_sse_event<F>(data: &str, callback: &mut F)
+where
+    F: FnMut(ServerEvent),
+{
+    match serde_json::from_str::<ServerEvent>(data) {
+        Ok(event) => {
+            debug!(event_id = %event.id, event_type = %event.event_type, "received SSE event");
+            callback(event);
+        }
+        Err(e) => warn!(error = %e, "failed to parse SSE event JSON; ignoring event"),
     }
 }
 
@@ -381,13 +462,19 @@ fn resolve_device_name(base_url: &str, info: Option<&serde_json::Value>) -> Opti
 }
 
 /// 将 OpenCode 会话转换为监控模型的 `Conversation`。
-fn session_to_conversation(session: Session, active: &HashSet<String>) -> Conversation {
-    let status = if active.contains(&session.id) {
-        ConversationStatus::Running
+fn session_to_conversation(
+    session: Session,
+    active: &HashMap<String, ConversationStatus>,
+) -> Conversation {
+    let status = if let Some(status) = active.get(&session.id) {
+        status.clone()
     } else {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let recent = now_ms.saturating_sub(session.time.updated) <= RECENT_ERROR_WINDOW_MS;
         match session.outcome.as_deref() {
-            Some("succeeded") | Some("") => ConversationStatus::Idle,
-            Some("error") | Some("failed") => ConversationStatus::Error,
+            Some("succeeded") | Some("interrupted") | Some("") | None => ConversationStatus::Idle,
+            Some("error") | Some("failed") if recent => ConversationStatus::Error,
+            Some("error") | Some("failed") => ConversationStatus::Idle,
             _ => ConversationStatus::Idle,
         }
     };
@@ -409,7 +496,47 @@ fn session_to_conversation(session: Session, active: &HashSet<String>) -> Conver
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    fn make_session(id: &str, outcome: Option<&str>, updated: i64) -> Session {
+        Session {
+            id: id.to_string(),
+            title: format!("Chat {id}"),
+            outcome: outcome.map(str::to_string),
+            time: SessionTime {
+                created: updated,
+                updated,
+                busy: None,
+                idle: None,
+                viewed: None,
+            },
+            tokens: None,
+        }
+    }
+
+    /// 依次返回预设 HTTP 响应的最小回环服务器（每个请求一个连接）。
+    fn spawn_http_mock(responses: Vec<(u16, String)>) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let reason = if status == 200 { "OK" } else { "Error" };
+                let resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
 
     #[test]
     fn client_new_builds() {
@@ -421,52 +548,105 @@ mod tests {
     }
 
     #[test]
-    fn session_to_conversation_active_is_running() {
-        let mut active = HashSet::new();
-        active.insert("ses_active".to_string());
-        let session = Session {
-            id: "ses_active".to_string(),
-            title: "Active Chat".to_string(),
-            outcome: None,
-            time: SessionTime {
-                created: 1798036737509,
-                updated: 1798041618806,
-                busy: Some(1798041589043),
-                idle: Some(1798041474931),
-                viewed: Some(1798041474931),
-            },
-            tokens: Some(SessionTokens {
-                input: 100,
-                output: 50,
-                reasoning: None,
-                cache: None,
-            }),
-        };
-        let conv = session_to_conversation(session, &active);
+    fn session_to_conversation_active_status_overrides_outcome() {
+        let mut active = HashMap::new();
+        active.insert("ses_active".to_string(), ConversationStatus::Running);
+        active.insert("ses_tool".to_string(), ConversationStatus::ToolCalling);
+        active.insert("ses_wait".to_string(), ConversationStatus::WaitingInput);
+        active.insert("ses_err".to_string(), ConversationStatus::Error);
+
+        let now = chrono::Utc::now().timestamp_millis();
+        let conv = session_to_conversation(make_session("ses_active", None, now), &active);
         assert_eq!(conv.id, "ses_active");
         assert!(matches!(conv.status, ConversationStatus::Running));
-        assert_eq!(conv.token_count, Some(150));
+        assert_eq!(conv.token_count, None);
+
+        let conv = session_to_conversation(make_session("ses_tool", Some("failed"), now), &active);
+        assert!(matches!(conv.status, ConversationStatus::ToolCalling));
+        let conv = session_to_conversation(make_session("ses_wait", None, now), &active);
+        assert!(matches!(conv.status, ConversationStatus::WaitingInput));
+        let conv =
+            session_to_conversation(make_session("ses_err", Some("succeeded"), now), &active);
+        assert!(matches!(conv.status, ConversationStatus::Error));
     }
 
     #[test]
-    fn session_to_conversation_succeeded_is_idle() {
-        let active = HashSet::new();
-        let session = Session {
-            id: "ses_done".to_string(),
-            title: "Done Chat".to_string(),
-            outcome: Some("succeeded".to_string()),
-            time: SessionTime {
-                created: 1798036737509,
-                updated: 1798041618806,
-                busy: None,
-                idle: None,
-                viewed: None,
-            },
-            tokens: None,
-        };
-        let conv = session_to_conversation(session, &active);
-        assert!(matches!(conv.status, ConversationStatus::Idle));
-        assert_eq!(conv.token_count, None);
+    fn session_to_conversation_outcomes() {
+        let active = HashMap::new();
+        let now = chrono::Utc::now().timestamp_millis();
+        let stale = now - RECENT_ERROR_WINDOW_MS - 60_000;
+
+        let idle =
+            session_to_conversation(make_session("ses_done", Some("succeeded"), now), &active);
+        assert!(matches!(idle.status, ConversationStatus::Idle));
+
+        let interrupted =
+            session_to_conversation(make_session("ses_int", Some("interrupted"), now), &active);
+        assert!(matches!(interrupted.status, ConversationStatus::Idle));
+
+        let unknown =
+            session_to_conversation(make_session("ses_unknown", Some("weird"), now), &active);
+        assert!(matches!(unknown.status, ConversationStatus::Idle));
+
+        let recent_failed =
+            session_to_conversation(make_session("ses_failed", Some("failed"), now), &active);
+        assert!(matches!(recent_failed.status, ConversationStatus::Error));
+
+        // 历史失败会话不应让宠物永久停留在 error 状态。
+        let old_failed = session_to_conversation(
+            make_session("ses_old_failed", Some("failed"), stale),
+            &active,
+        );
+        assert!(matches!(old_failed.status, ConversationStatus::Idle));
+    }
+
+    #[test]
+    fn fetch_conversations_propagates_active_endpoint_failure() {
+        let session_body = r#"{"data":[{"id":"ses_1","title":"One","outcome":null,"time":{"created":1,"updated":1}}]}"#.to_string();
+        let (url, handle) = spawn_http_mock(vec![
+            (200, session_body),
+            (500, r#"{"error":"boom"}"#.to_string()),
+        ]);
+        let client = MonitorClient::new(url, "pw".to_string()).unwrap();
+        let err = client.fetch_conversations().unwrap_err();
+        assert!(matches!(err, MonitorError::Server { status: 500, .. }));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn fetch_conversations_maps_active_sessions() {
+        let session_body = r#"{"data":[
+            {"id":"ses_run","title":"Run","outcome":null,"time":{"created":1,"updated":1}},
+            {"id":"ses_wait","title":"Wait","outcome":null,"time":{"created":1,"updated":1}}
+        ]}"#
+        .to_string();
+        let active_body =
+            r#"{"data":{"ses_run":{"type":"running"},"ses_wait":{"type":"waiting_input"}}}"#
+                .to_string();
+        let (url, handle) = spawn_http_mock(vec![(200, session_body), (200, active_body)]);
+        let client = MonitorClient::new(url, "pw".to_string()).unwrap();
+        let convs = client.fetch_conversations().unwrap();
+        assert_eq!(convs.len(), 2);
+        let run = convs.iter().find(|c| c.id == "ses_run").unwrap();
+        assert!(matches!(run.status, ConversationStatus::Running));
+        let wait = convs.iter().find(|c| c.id == "ses_wait").unwrap();
+        assert!(matches!(wait.status, ConversationStatus::WaitingInput));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn poll_state_stays_connected_when_info_fails() {
+        let (url, handle) = spawn_http_mock(vec![
+            (500, r#"{"error":"info down"}"#.to_string()),
+            (200, r#"{"data":[]}"#.to_string()),
+            (200, r#"{"data":{}}"#.to_string()),
+        ]);
+        let client = MonitorClient::new(url, "pw".to_string()).unwrap();
+        let state = client.poll_state().unwrap();
+        assert!(state.connected);
+        assert_eq!(state.server_version, None);
+        assert_eq!(state.total_conversations, 0);
+        handle.join().unwrap();
     }
 
     #[test]
@@ -479,10 +659,59 @@ mod tests {
     }
 
     #[test]
-    fn server_event_heartbeat_ignored() {
-        // 以 ":" 开头的行不是 data: 行，应被忽略
-        let line = ": heartbeat";
-        assert!(!line.starts_with("data: "));
+    fn sse_parser_accepts_no_space_and_multiline_data() {
+        let mut parser = SseDataBuffer::default();
+        assert_eq!(parser.feed_line(": heartbeat"), None);
+        assert_eq!(parser.feed_line("event: message"), None);
+        assert_eq!(
+            parser.feed_line(r#"data:{"id":"e1","type":"a","data":{}}"#),
+            None
+        );
+        assert_eq!(
+            parser.feed_line(""),
+            Some(r#"{"id":"e1","type":"a","data":{}}"#.to_string())
+        );
+
+        assert_eq!(parser.feed_line("data: {\"id\":\"e2\","), None);
+        assert_eq!(parser.feed_line("data: \"type\":\"b\",\"data\":{}}"), None);
+        assert_eq!(
+            parser.feed_line(""),
+            Some("{\"id\":\"e2\",\n\"type\":\"b\",\"data\":{}}".to_string())
+        );
+
+        // EOF 前未出现空行时也要输出最后一条消息
+        assert_eq!(parser.feed_line(r#"data:{"id":"e3"}"#), None);
+        assert_eq!(parser.finish(), Some(r#"{"id":"e3"}"#.to_string()));
+        assert_eq!(parser.finish(), None);
+    }
+
+    #[test]
+    fn sse_subscription_delivers_events_and_respects_read_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind sse mock");
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept sse");
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = "data:{\"id\":\"evt_1\",\"type\":\"server.connected\",\"data\":{}}\n\n";
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n{body}");
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            // 保持连接打开且不再发送数据，触发客户端读超时退出
+            thread::sleep(Duration::from_millis(600));
+        });
+
+        let client = MonitorClient::new(format!("http://{addr}"), "pw".to_string())
+            .unwrap()
+            .with_sse_read_timeout(Duration::from_millis(150));
+        let mut events = Vec::new();
+        let start = Instant::now();
+        let result = client.subscribe_events(|event| events.push(event));
+        assert!(result.is_err(), "idle SSE stream should hit read timeout");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "server.connected");
+        handle.join().unwrap();
     }
 
     #[test]

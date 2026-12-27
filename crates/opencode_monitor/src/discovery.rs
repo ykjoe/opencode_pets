@@ -12,7 +12,8 @@
 use crate::error::MonitorError;
 use serde::Deserialize;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tracing::{debug, error, info};
 
 /// OpenCode CLI 二进制路径。优先从环境变量 `OPENCODE_BIN` 读取，
@@ -81,16 +82,55 @@ fn discover_from_state_file() -> Result<String, MonitorError> {
     Ok(url)
 }
 
+/// CLI 发现的最长等待时间，避免子进程卡住导致命令调用长时间阻塞。
+const CLI_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// 执行 `opencode service status`，从 stdout 解析 OpenCode 后台服务器地址。
 fn discover_from_cli() -> Result<String, MonitorError> {
     let bin = opencode_bin();
     debug!(bin = %bin, "discovering OpenCode server via CLI");
 
-    let output = Command::new(&bin)
+    let mut child = Command::new(&bin)
         .args(["service", "status"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| MonitorError::Discovery {
             message: format!("failed to execute `{bin} service status`: {e}"),
+        })?;
+
+    let deadline = Instant::now() + CLI_DISCOVERY_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(MonitorError::Discovery {
+                        message: format!(
+                            "`{bin} service status` timed out after {}s",
+                            CLI_DISCOVERY_TIMEOUT.as_secs()
+                        ),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MonitorError::Discovery {
+                    message: format!("failed to wait for `{bin} service status`: {e}"),
+                });
+            }
+        }
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| MonitorError::Discovery {
+            message: format!("failed to collect `{bin} service status` output: {e}"),
         })?;
 
     if !output.status.success() {

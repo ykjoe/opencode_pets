@@ -1,4 +1,4 @@
-# AGENT.md — OpenCode Pets AI Development Constraints
+# AGENTS.md — OpenCode Pets AI Development Constraints
 
 This document constrains AI Agents making code changes in this repository. Shared architectural rules live in `ARCHITECTURE.md` and are not repeated here.
 

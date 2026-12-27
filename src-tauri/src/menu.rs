@@ -157,13 +157,16 @@ pub fn perform_action(app: &AppHandle, action: &str) {
             }
         },
         "open_opencode" => {
-            if let Err(e) = commands::pet_open_opencode() {
-                logging::log("ERROR", format!("打开 OpenCode 失败: {e}"));
-                let _ = app.emit(
-                    "pet-notice",
-                    serde_json::json!({ "message": "打开 OpenCode 失败，请检查 Desktop / CLI 地址设置" }),
-                );
-            }
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = commands::pet_open_opencode().await {
+                    logging::log("ERROR", format!("打开 OpenCode 失败: {e}"));
+                    let _ = app.emit(
+                        "pet-notice",
+                        serde_json::json!({ "message": "打开 OpenCode 失败，请检查 Desktop / CLI 地址设置" }),
+                    );
+                }
+            });
         }
         "hide" => {
             if let Some(window) = app.get_webview_window("main") {

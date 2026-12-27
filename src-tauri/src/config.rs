@@ -10,7 +10,7 @@
 //! - 监控命令均接受可选 `server_id`，为后续“单悬浮窗多宠物轮询显示”预留扩展点。
 
 use crate::logging;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
@@ -35,6 +35,100 @@ pub struct ServerProfile {
     pub password: String,
 }
 
+fn value_as_string(value: Option<serde_json::Value>) -> String {
+    match value {
+        Some(serde_json::Value::String(s)) => s,
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(serde_json::Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn deserialize_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value_as_string(value))
+}
+
+fn deserialize_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(s)) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    })
+}
+
+fn deserialize_bool_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(serde_json::Value::String(s)) => !matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no" | "off"
+        ),
+        Some(serde_json::Value::Number(n)) => n.as_i64().map(|i| i != 0).unwrap_or(true),
+        _ => true,
+    })
+}
+
+fn deserialize_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    })
+}
+
+fn deserialize_theme<'de, D>(deserializer: D) -> Result<ThemePreference, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value.as_ref().and_then(|v| v.as_str()) {
+        Some("light") => ThemePreference::Light,
+        Some("dark") => ThemePreference::Dark,
+        _ => ThemePreference::System,
+    })
+}
+
+fn parse_server_value(value: serde_json::Value) -> Option<ServerProfile> {
+    let mut map = match value {
+        serde_json::Value::Object(map) => map,
+        _ => return None,
+    };
+    Some(ServerProfile {
+        id: value_as_string(map.remove("id")),
+        name: value_as_string(map.remove("name")),
+        url: value_as_string(map.remove("url")),
+        password: value_as_string(map.remove("password")),
+    })
+}
+
+fn deserialize_servers<'de, D>(deserializer: D) -> Result<Vec<ServerProfile>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Array(items)) => {
+            items.into_iter().filter_map(parse_server_value).collect()
+        }
+        _ => Vec::new(),
+    })
+}
+
 /// 界面主题偏好。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -56,40 +150,46 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppConfig {
     /// 用户配置的服务器列表（自动发现的本地 OpenCode 不在此列表中，由 `active_server_id = None` 表示）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_servers")]
     pub servers: Vec<ServerProfile>,
     /// 当前宠物监控的服务器 ID；`None` 表示自动发现的本地 OpenCode。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub active_server_id: Option<String>,
     /// 宠物窗口是否始终置顶。
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "deserialize_bool_true")]
     pub always_on_top: bool,
     /// 菜单、设置、日志等界面窗口的主题偏好。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_theme")]
     pub theme: ThemePreference,
     /// OpenCode Desktop 可执行文件路径（可填安装目录）；留空时自动查找常见安装位置。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string")]
     pub opencode_desktop_path: String,
     /// OpenCode CLI 可执行文件路径（可填命令名或完整路径）；留空时自动查找。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string")]
     pub opencode_cli_path: String,
     /// 当前宠物形象 ID：`deepseek` 为内置形象，其余为用户自定义形象。
-    #[serde(default = "default_skin_id")]
+    #[serde(default = "default_skin_id", deserialize_with = "deserialize_string")]
     pub pet_skin_id: String,
     /// 宠物显示缩放（0.5–2.0，默认 1.0）；宠物窗口尺寸与前端形象会同步缩放。
-    #[serde(default = "default_pet_scale")]
+    #[serde(default = "default_pet_scale", deserialize_with = "deserialize_f64")]
     pub pet_scale: f64,
     /// 是否在宠物正上方显示单行任务状态气泡。
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "deserialize_bool_true")]
     pub pet_show_bubble: bool,
     /// 是否在宠物正下方显示悬停信息弹窗。
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "deserialize_bool_true")]
     pub pet_show_hover: bool,
     /// 顶部状态气泡字号（逻辑像素，8–28，默认 12）；不随宠物缩放变化。
-    #[serde(default = "default_pet_bubble_font_size")]
+    #[serde(
+        default = "default_pet_bubble_font_size",
+        deserialize_with = "deserialize_f64"
+    )]
     pub pet_bubble_font_size: f64,
     /// 底部悬停弹窗字号（逻辑像素，8–28，默认 12）；不随宠物缩放变化。
-    #[serde(default = "default_pet_hover_font_size")]
+    #[serde(
+        default = "default_pet_hover_font_size",
+        deserialize_with = "deserialize_f64"
+    )]
     pub pet_hover_font_size: f64,
 }
 
@@ -163,7 +263,7 @@ pub fn load_config() -> AppConfig {
         }
     };
 
-    match serde_json::from_str::<AppConfig>(&content) {
+    match parse_config_str(&content) {
         Ok(cfg) => cfg,
         Err(e) => {
             logging::log(
@@ -173,6 +273,11 @@ pub fn load_config() -> AppConfig {
             AppConfig::default()
         }
     }
+}
+
+/// 解析配置文本；各字段对错误类型单独容错，避免单个字段损坏导致整份配置（含服务器列表）丢失。
+fn parse_config_str(content: &str) -> Result<AppConfig, serde_json::Error> {
+    serde_json::from_str::<AppConfig>(content)
 }
 
 /// 规范化配置：裁剪空白、补全名称与 ID、校验 URL 与当前服务器引用。
@@ -386,6 +491,51 @@ mod tests {
         let normalized = normalize_config(cfg).unwrap();
         assert_eq!(normalized.opencode_desktop_path, "/opt/opencode-desktop");
         assert_eq!(normalized.opencode_cli_path, "/usr/local/bin/opencode");
+    }
+
+    #[test]
+    fn wrong_field_types_do_not_discard_servers() {
+        let cfg = parse_config_str(
+            r#"{
+                "servers":[
+                    {"id":"srv-1","name":"Local","url":"http://127.0.0.1:1","password":"pw"},
+                    "bad-entry",
+                    {"id":"srv-2","name":123,"url":null}
+                ],
+                "active_server_id": 42,
+                "always_on_top": "no",
+                "theme": 123,
+                "opencode_desktop_path": 5,
+                "pet_scale": "large",
+                "pet_show_bubble": 0,
+                "pet_hover_font_size": "16",
+                "pet_bubble_font_size": "not-a-number"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.servers.len(), 2);
+        assert_eq!(cfg.servers[0].id, "srv-1");
+        assert_eq!(cfg.servers[0].password, "pw");
+        assert_eq!(cfg.servers[1].name, "123");
+        assert_eq!(cfg.active_server_id, None);
+        assert!(!cfg.always_on_top);
+        assert_eq!(cfg.theme, ThemePreference::System);
+        assert_eq!(cfg.opencode_desktop_path, "5");
+        assert_eq!(cfg.pet_hover_font_size, 16.0);
+        assert!(cfg.pet_bubble_font_size.is_nan());
+        assert!(!cfg.pet_show_bubble);
+
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_scale, 1.0);
+        assert_eq!(normalized.pet_bubble_font_size, 12.0);
+        assert_eq!(normalized.pet_hover_font_size, 16.0);
+    }
+
+    #[test]
+    fn non_array_servers_falls_back_to_empty_list() {
+        let cfg = parse_config_str(r#"{"servers":"oops","always_on_top":true}"#).unwrap();
+        assert!(cfg.servers.is_empty());
+        assert!(cfg.always_on_top);
     }
 
     #[test]

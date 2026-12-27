@@ -41,14 +41,22 @@ export const BUILTIN_SKIN = {
   },
 };
 
+// 校验图片 data URL：仅接受本地内嵌的 PNG/JPEG/WebP/GIF base64 数据，拒绝外链与 SVG。
+export function isSafeSkinImageDataUrl(value) {
+  if (typeof value !== 'string') return false;
+  const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i.exec(value);
+  return Boolean(match && match[2].length > 0 && match[2].length <= 8 * 1024 * 1024);
+}
+
 // 自定义形象某个状态要显示的图片：优先精确状态，其次空闲，再退回任意一张已上传图片。
 export function skinImageForState(skin, state) {
   if (!skin || skin.builtin) return '';
   const images = skin.images || {};
-  if (images[state]) return images[state];
-  if (images.idle) return images.idle;
+  const valid = (value) => (isSafeSkinImageDataUrl(value) ? value : '');
+  if (valid(images[state])) return images[state];
+  if (valid(images.idle)) return images.idle;
   for (const { id } of SKIN_STATES) {
-    if (images[id]) return images[id];
+    if (valid(images[id])) return images[id];
   }
   return '';
 }

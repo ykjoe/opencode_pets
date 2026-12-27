@@ -177,7 +177,7 @@ pub fn apply_pet_window_layout(app: &AppHandle, cfg: &AppConfig) {
         let mut slot = last_layout()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = (*slot).unwrap_or_else(|| layout_for_options(&LayoutOptions::default()));
+        let previous = *slot;
         *slot = Some(layout);
         previous
     };
@@ -185,7 +185,10 @@ pub fn apply_pet_window_layout(app: &AppHandle, cfg: &AppConfig) {
     let origin = window.outer_position().ok();
     let mut x = origin.map(|p| p.x as f64).unwrap_or(0.0);
     let mut y = origin.map(|p| p.y as f64).unwrap_or(0.0);
-    if origin.is_some() {
+    // 首次布局没有历史锚点：保留系统定位，不做位置补偿（避免非默认缩放启动时窗口跳动）。
+    if origin.is_some()
+        && let Some(old) = old
+    {
         x += (old.body_center_x - layout.body_center_x) * factor;
         y += (old.body_center_y - layout.body_center_y) * factor;
     }

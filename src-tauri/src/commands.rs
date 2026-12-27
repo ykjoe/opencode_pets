@@ -18,6 +18,17 @@ struct ResolvedConnection {
     password: String,
 }
 
+/// 在专用阻塞线程池中执行阻塞式的网络/进程/文件扫描逻辑，避免占用 Tauri 主线程。
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("后台任务执行失败: {e}"))?
+}
+
 /// 解析指定服务器（`server_id = None` 表示自动发现模式）的连接地址与密码。
 ///
 /// - URL：优先使用服务器配置中的 `url`，留空则走自动发现（运行时状态文件 + CLI 回退）。
@@ -94,7 +105,15 @@ fn resolve_connection(server_id: Option<&str>) -> Result<ResolvedConnection, Str
 /// `server_id = None` 时自动发现本地 OpenCode；传入配置中的服务器 ID 时使用对应配置。
 /// 每一步都会写入运行日志，失败时日志中会包含具体原因。
 #[command]
-pub fn monitor_init(server_id: Option<String>) -> Result<opencode_monitor::MonitorState, String> {
+pub async fn monitor_init(
+    server_id: Option<String>,
+) -> Result<opencode_monitor::MonitorState, String> {
+    run_blocking(move || monitor_init_blocking(server_id)).await
+}
+
+fn monitor_init_blocking(
+    server_id: Option<String>,
+) -> Result<opencode_monitor::MonitorState, String> {
     let conn = resolve_connection(server_id.as_deref())?;
     let client = MonitorClient::new(conn.url.clone(), conn.password).map_err(|e| {
         let msg = e.to_string();
@@ -127,18 +146,18 @@ pub fn monitor_init(server_id: Option<String>) -> Result<opencode_monitor::Monit
 
 /// 重新轮询获取最新监控状态。
 #[command]
-pub fn monitor_poll_state(
+pub async fn monitor_poll_state(
     server_id: Option<String>,
 ) -> Result<opencode_monitor::MonitorState, String> {
-    monitor_init(server_id)
+    monitor_init(server_id).await
 }
 
 /// 获取对话列表。
 #[command]
-pub fn monitor_get_conversations(
+pub async fn monitor_get_conversations(
     server_id: Option<String>,
 ) -> Result<Vec<opencode_monitor::Conversation>, String> {
-    let state = monitor_init(server_id)?;
+    let state = monitor_init(server_id).await?;
     Ok(state.conversations)
 }
 
@@ -269,47 +288,52 @@ pub struct ServerProbe {
 /// 与 `monitor_init` 不同，探测失败不返回 `Err`，而是把错误放进 `ServerProbe::error`，
 /// 供设置页在服务器表格中展示状态。
 #[command]
-pub fn monitor_probe_server(server_id: Option<String>) -> Result<ServerProbe, String> {
-    let url_hint = config::load_config()
-        .servers
-        .iter()
-        .find(|s| server_id.as_deref() == Some(s.id.as_str()))
-        .map(|s| s.url.clone())
-        .filter(|u| !u.is_empty())
-        .unwrap_or_default();
+pub async fn monitor_probe_server(server_id: Option<String>) -> Result<ServerProbe, String> {
+    run_blocking(move || {
+        let url_hint = config::load_config()
+            .servers
+            .iter()
+            .find(|s| server_id.as_deref() == Some(s.id.as_str()))
+            .map(|s| s.url.clone())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_default();
 
-    match resolve_connection(server_id.as_deref()) {
-        Ok(conn) => {
-            match MonitorClient::new(conn.url.clone(), conn.password).and_then(|c| c.poll_state()) {
-                Ok(state) => Ok(ServerProbe {
-                    server_url: state.server_url,
-                    server_version: state.server_version,
-                    connected: true,
-                    error: None,
-                }),
-                Err(e) => Ok(ServerProbe {
-                    server_url: conn.url,
+        match resolve_connection(server_id.as_deref()) {
+            Ok(conn) => {
+                match MonitorClient::new(conn.url.clone(), conn.password)
+                    .and_then(|c| c.poll_state())
+                {
+                    Ok(state) => Ok(ServerProbe {
+                        server_url: state.server_url,
+                        server_version: state.server_version,
+                        connected: true,
+                        error: None,
+                    }),
+                    Err(e) => Ok(ServerProbe {
+                        server_url: conn.url,
+                        server_version: None,
+                        connected: false,
+                        error: Some(e.to_string()),
+                    }),
+                }
+            }
+            Err(e) => {
+                // 解析失败时尽量补充地址信息（自动发现模式下单独尝试发现）
+                let url = if url_hint.is_empty() && server_id.is_none() {
+                    discover_server().unwrap_or_default()
+                } else {
+                    url_hint
+                };
+                Ok(ServerProbe {
+                    server_url: url,
                     server_version: None,
                     connected: false,
-                    error: Some(e.to_string()),
-                }),
+                    error: Some(e),
+                })
             }
         }
-        Err(e) => {
-            // 解析失败时尽量补充地址信息（自动发现模式下单独尝试发现）
-            let url = if url_hint.is_empty() && server_id.is_none() {
-                discover_server().unwrap_or_default()
-            } else {
-                url_hint
-            };
-            Ok(ServerProbe {
-                server_url: url,
-                server_version: None,
-                connected: false,
-                error: Some(e),
-            })
-        }
-    }
+    })
+    .await
 }
 
 /// 把配置中的窗口相关设置应用到当前所有窗口。
@@ -421,9 +445,12 @@ pub fn pet_open_logs(app: AppHandle) -> Result<(), String> {
 
 /// 打开 OpenCode：优先启动 OpenCode Desktop，失败时打开终端窗口运行 OpenCode CLI。
 #[command]
-pub fn pet_open_opencode() -> Result<(), String> {
-    let config = config::load_config();
-    crate::launcher::open_opencode(&config).map(|_| ())
+pub async fn pet_open_opencode() -> Result<(), String> {
+    run_blocking(|| {
+        let config = config::load_config();
+        crate::launcher::open_opencode(&config).map(|_| ())
+    })
+    .await
 }
 
 /// 自动猜测的 Desktop / CLI 路径，供设置页在输入框为空时作为占位提示。
@@ -437,12 +464,19 @@ pub struct LaunchPathHints {
 
 /// 获取设置页占位提示用的自动猜测路径（只查找，不启动任何进程）。
 #[command]
-pub fn pet_get_launch_hints() -> LaunchPathHints {
-    LaunchPathHints {
-        desktop: crate::launcher::guessed_desktop_path()
-            .map(|path| path.to_string_lossy().to_string()),
-        cli: crate::launcher::guessed_cli_path().map(|path| path.to_string_lossy().to_string()),
-    }
+pub async fn pet_get_launch_hints() -> LaunchPathHints {
+    run_blocking(|| {
+        Ok(LaunchPathHints {
+            desktop: crate::launcher::guessed_desktop_path()
+                .map(|path| path.to_string_lossy().to_string()),
+            cli: crate::launcher::guessed_cli_path().map(|path| path.to_string_lossy().to_string()),
+        })
+    })
+    .await
+    .unwrap_or(LaunchPathHints {
+        desktop: None,
+        cli: None,
+    })
 }
 
 /// 获取用户保存的自定义宠物形象列表（不含内置 DeepSeek 形象）。
@@ -468,7 +502,7 @@ pub fn pet_save_custom_skin(app: AppHandle, skin: CustomSkin) -> Result<Vec<Cust
 pub fn pet_delete_custom_skin(app: AppHandle, id: String) -> Result<Vec<CustomSkin>, String> {
     let skins = crate::skins::delete_custom_skin(&id)?;
     let mut cfg = config::load_config();
-    if cfg.pet_skin_id == id {
+    if cfg.pet_skin_id.trim() == id {
         cfg.pet_skin_id = crate::skins::BUILTIN_SKIN_ID.to_string();
         let _ = config::save_config(cfg)?;
     }
@@ -514,7 +548,10 @@ pub fn show_pet_window(app: &AppHandle) {
         let _ = window.set_skip_taskbar(true);
         let _ = window.show();
         let _ = window.set_focus();
-        crate::always_on_top::promote(&window);
+        // 仅当配置里“窗口置顶”开启时才抬升，避免关闭置顶后重新显示宠物又把它强制置顶。
+        if crate::always_on_top::is_enabled() {
+            crate::always_on_top::promote(&window);
+        }
     }
 }
 

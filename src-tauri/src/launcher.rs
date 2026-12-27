@@ -161,6 +161,16 @@ fn expand_desktop_candidate(candidate: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// 为 cmd.exe 参数加双引号并移除会破坏引号/命令行的字符，兼容含空格路径并避免
+/// `& | ^` 等被当作命令分隔符解释。
+fn quote_cmd_arg(value: &str) -> String {
+    let sanitized: String = value
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\r' | '\n' | '\0'))
+        .collect();
+    format!("\"{sanitized}\"")
+}
+
 fn spawn_desktop(path: &Path) -> Result<(), String> {
     let text = path.to_string_lossy();
     let text_str: &str = text.as_ref();
@@ -172,9 +182,10 @@ fn spawn_desktop(path: &Path) -> Result<(), String> {
         cmd.arg(path);
         cmd
     } else if cfg!(windows) && (lower.ends_with(".lnk") || lower.ends_with(".url")) {
-        // Windows 快捷方式：通过 cmd start 打开
+        // Windows 快捷方式：通过 cmd start 打开（路径加引号，支持空格与特殊字符）
+        let quoted = quote_cmd_arg(text_str);
         let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", "", text_str]);
+        cmd.args(["/C", "start", "", quoted.as_str()]);
         cmd
     } else {
         Command::new(path)
@@ -546,7 +557,7 @@ fn launch_cli_in_terminal(cli: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn launch_cli_in_terminal(cli: &Path) -> Result<(), String> {
-    let cli_str = cli.to_string_lossy().to_string();
+    let cli_str = quote_cmd_arg(&cli.to_string_lossy());
     Command::new("cmd")
         .args([
             "/C",
@@ -577,6 +588,15 @@ mod tests {
         );
         assert_eq!(clean_path("'opencode'"), "opencode");
         assert_eq!(clean_path("  \"  opencode \"  "), "opencode");
+    }
+
+    #[test]
+    fn quote_cmd_arg_wraps_and_sanitizes_paths() {
+        assert_eq!(
+            quote_cmd_arg(r"C:\Program Files\OpenCode\OpenCode.exe"),
+            r#""C:\Program Files\OpenCode\OpenCode.exe""#
+        );
+        assert_eq!(quote_cmd_arg("a\"b&c\nd"), r#""ab&cd""#);
     }
 
     #[test]
