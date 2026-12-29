@@ -10,6 +10,8 @@ import {
   shortenText,
 } from '../src/state.js';
 import {
+  BUILTIN_SKIN,
+  OPENCODE_MATCHED_STATES,
   OPENCODE_UNMAPPED_STATES,
   SKIN_STATES,
   formatHookSummary,
@@ -325,21 +327,30 @@ const OPENCODE_EVENT_HOOKS = [
   'worktree.updated',
 ];
 
-test('settings state catalog lists every OpenCode event hook', () => {
+test('settings state catalog lists every OpenCode event hook and hides non-native states', () => {
   const normalize = (hook) => hook.split(':')[0];
-  const mappedBehaviors = SKIN_STATES.map((state) => state.id);
+  const mappedBehaviors = OPENCODE_MATCHED_STATES.map((state) => state.id);
   const unmappedIds = OPENCODE_UNMAPPED_STATES.map((state) => state.id);
   assert.equal(new Set(mappedBehaviors).size, mappedBehaviors.length);
   assert.equal(new Set(unmappedIds).size, unmappedIds.length);
   assert.ok(mappedBehaviors.every((id) => Boolean(BEHAVIORS[id])));
   assert.ok(unmappedIds.every((id) => !BEHAVIORS[id]));
+  // busy / disconnected 是应用层聚合与连接降级行为，不属于 OpenCode 原生状态钩子，设置页不列出。
+  assert.ok(SKIN_STATES.some((state) => state.id === 'busy'));
+  assert.ok(SKIN_STATES.some((state) => state.id === 'disconnected'));
+  assert.ok(!mappedBehaviors.includes('busy'));
+  assert.ok(!mappedBehaviors.includes('disconnected'));
 
-  const mappedHooks = SKIN_STATES.flatMap((state) => state.hooks || []);
+  const mappedHooks = OPENCODE_MATCHED_STATES.flatMap((state) => state.hooks || []);
   const unmappedHooks = OPENCODE_UNMAPPED_STATES.flatMap((state) => state.hooks || []);
   const mappedBases = new Set(mappedHooks.map(normalize));
   const unmappedBases = new Set(unmappedHooks.map(normalize));
   const reference = new Set(OPENCODE_EVENT_HOOKS);
 
+  assert.ok(
+    OPENCODE_MATCHED_STATES.every((state) => Array.isArray(state.hooks) && state.hooks.length > 0),
+    'every displayed matched state must have at least one native OpenCode hook',
+  );
   for (const hook of OPENCODE_EVENT_HOOKS) {
     assert.ok(
       mappedBases.has(hook) || unmappedBases.has(hook),
@@ -350,16 +361,20 @@ test('settings state catalog lists every OpenCode event hook', () => {
     assert.ok(reference.has(normalize(hook)), `unmapped hook ${hook} is not a known OpenCode event`);
   }
   for (const hook of mappedHooks) {
-    assert.ok(
-      hook.startsWith('/api/') || reference.has(normalize(hook)),
-      `mapped hook ${hook} is neither a known OpenCode event nor an API source`,
-    );
+    assert.ok(reference.has(normalize(hook)), `mapped hook ${hook} is not a known native OpenCode event`);
   }
   // 同一事件类型不能既被标为已匹配又被标为未匹配（session.status 按 idle/busy/retry 变体区分）。
   for (const hook of OPENCODE_EVENT_HOOKS) {
     if (hook === 'session.status') continue;
     assert.ok(!(mappedBases.has(hook) && unmappedBases.has(hook)), `${hook} is both mapped and unmapped`);
   }
+});
+
+test('built-in busy uses working animation and working uses busy tapping animation', () => {
+  assert.match(BUILTIN_SKIN.assets.busy, /\/working\.webm$/);
+  assert.match(BUILTIN_SKIN.assets.working, /\/busy\.webm$/);
+  assert.match(BUILTIN_SKIN.fallbackGifs.busy, /\/working\.gif$/);
+  assert.match(BUILTIN_SKIN.fallbackGifs.working, /\/busy\.gif$/);
 });
 
 test('formatHookSummary collapses nested event families only', () => {

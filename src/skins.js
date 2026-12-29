@@ -1,10 +1,11 @@
 // 宠物形象定义：动作状态机固定为 11 个大状态，内置 DeepSeek 形象与自定义形象共用同一套动作状态。
-// 设置页同时列出 OpenCode v2 事件契约里的全部会话/权限/表单/连接状态钩子；没有合适动作的只展示、不匹配。
+// 设置页只按 OpenCode v2 原生事件契约列出状态钩子；没有合适动作的只展示、不匹配。
 
 export const BUILTIN_SKIN_ID = 'deepseek';
 
 // 已匹配动作的状态列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）。
-// hooks 仅用于设置页展示该动作对应的 OpenCode 状态/事件来源，不参与运行时状态判断。
+// hooks 仅用于设置页展示该动作对应的 OpenCode 原生事件来源，不参与运行时状态判断；
+// 设置页只展示 nativeHook !== false 的状态（OPENCODE_MATCHED_STATES）。
 export const SKIN_STATES = [
   {
     id: 'idle',
@@ -15,7 +16,6 @@ export const SKIN_STATES = [
       'session.idle',
       'session.execution.succeeded',
       'session.execution.interrupted',
-      '/api/session/active: 会话不在活跃列表中',
     ],
   },
   {
@@ -23,7 +23,6 @@ export const SKIN_STATES = [
     label: '工作中',
     desc: '有至少一个活跃对话正在处理（输出文本或执行结束后的过渡）',
     hooks: [
-      '/api/session/active: running',
       'session.status: busy',
       'session.execution.started',
       'session.step.first-token',
@@ -45,36 +44,33 @@ export const SKIN_STATES = [
       'session.reasoning.started',
       'session.reasoning.delta',
       'session.reasoning.ended',
-      '/api/session/{id}/message: 最新回复为 reasoning 或无首 token',
     ],
   },
   {
     id: 'coding',
     label: '写代码',
     desc: '正在编辑或写入代码文件（edit / write / patch 等工具）',
-    hooks: ['session.tool.called: edit/write/patch', '/api/session/{id}/message: 运行中的编辑工具'],
+    hooks: ['session.tool.called: edit/write/patch'],
   },
   {
     id: 'terminal',
     label: '执行命令',
     desc: '正在运行终端 / Shell 命令或 shell 类工具',
-    hooks: [
-      'session.shell.started',
-      'session.tool.called: shell/bash/terminal',
-      '/api/session/{id}/message: 运行中的 shell 消息',
-    ],
+    hooks: ['session.shell.started', 'session.tool.called: shell/bash/terminal'],
   },
   {
     id: 'researching',
     label: '查资料',
     desc: '正在读取文件、搜索或抓取资料（read / grep / glob / web 等工具）',
-    hooks: ['session.tool.called: read/grep/glob/web', '/api/session/{id}/message: 运行中的检索工具'],
+    hooks: ['session.tool.called: read/grep/glob/web'],
   },
   {
+    // 多会话并发聚合是应用层行为，不是 OpenCode 原生状态钩子：仅保留运行时动作，不在设置状态目录中列出。
     id: 'busy',
     label: '忙碌',
     desc: '同时有 3 个及以上活跃对话',
-    hooks: ['/api/session/active: ≥3 个会话'],
+    nativeHook: false,
+    hooks: [],
   },
   {
     id: 'tool',
@@ -93,25 +89,26 @@ export const SKIN_STATES = [
     id: 'waiting',
     label: '等你回复',
     desc: '有对话正在等待用户输入（question / ask_user_question 工具）',
-    hooks: ['session.tool.called: question/ask_user_question', '/api/session/{id}/message: 等待输入'],
+    hooks: ['session.tool.called: question/ask_user_question'],
   },
   {
     id: 'error',
     label: '出错了',
     desc: '任一对话执行或步骤失败，或最近 10 分钟内以错误结束',
-    hooks: [
-      'session.execution.failed',
-      'session.step.failed',
-      '/api/session: outcome = error/failed（10 分钟内）',
-    ],
+    hooks: ['session.execution.failed', 'session.step.failed'],
   },
   {
+    // 连接失败是客户端降级行为，不是 OpenCode 原生状态钩子：仅保留运行时动作，不在设置状态目录中列出。
     id: 'disconnected',
     label: '找不到 OpenCode',
     desc: '无法连接或尚未连接服务器',
-    hooks: ['/api/info 或 /api/session 请求失败'],
+    nativeHook: false,
+    hooks: [],
   },
 ];
+
+// 设置页展示的“已匹配动作”列表：剔除应用层聚合/连接降级等非 OpenCode 原生钩子状态。
+export const OPENCODE_MATCHED_STATES = SKIN_STATES.filter((state) => state.nativeHook !== false);
 
 // OpenCode v2 事件契约中当前没有合适动作可以匹配的状态。
 // 它们只在设置页列出（其中部分事件会触发状态刷新），不改变固定动作状态机，也不允许为自定义形象上传图片。
@@ -335,12 +332,13 @@ export const BUILTIN_SKIN = {
   preview: './assets/skins/deepseek/preview.png',
   assets: {
     idle: './assets/skins/deepseek/idle.webm',
-    working: './assets/skins/deepseek/working.webm',
+    // “工作中”使用忙碌点按动画；“忙碌”复用原工作动画（拧魔方），避免工作中看起来像在玩耍。
+    working: './assets/skins/deepseek/busy.webm',
     thinking: './assets/skins/deepseek/thinking.webm',
     coding: './assets/skins/deepseek/coding.webm',
     terminal: './assets/skins/deepseek/terminal.webm',
     researching: './assets/skins/deepseek/researching.webm',
-    busy: './assets/skins/deepseek/busy.webm',
+    busy: './assets/skins/deepseek/working.webm',
     tool: './assets/skins/deepseek/tool.webm',
     waiting: './assets/skins/deepseek/waiting.webm',
     error: './assets/skins/deepseek/error.webm',
@@ -349,12 +347,12 @@ export const BUILTIN_SKIN = {
   // WebM 无法播放时的 GIF 动画回退（例如部分 Linux WebKitGTK 环境缺少 VP9 解码器）
   fallbackGifs: {
     idle: './assets/skins/deepseek/idle.gif',
-    working: './assets/skins/deepseek/working.gif',
+    working: './assets/skins/deepseek/busy.gif',
     thinking: './assets/skins/deepseek/thinking.gif',
     coding: './assets/skins/deepseek/coding.gif',
     terminal: './assets/skins/deepseek/terminal.gif',
     researching: './assets/skins/deepseek/researching.gif',
-    busy: './assets/skins/deepseek/busy.gif',
+    busy: './assets/skins/deepseek/working.gif',
     tool: './assets/skins/deepseek/tool.gif',
     waiting: './assets/skins/deepseek/waiting.gif',
     error: './assets/skins/deepseek/error.gif',

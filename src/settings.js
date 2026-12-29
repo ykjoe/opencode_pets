@@ -5,6 +5,7 @@ import { applyTheme } from './theme.js';
 import {
   BUILTIN_SKIN,
   BUILTIN_SKIN_ID,
+  OPENCODE_MATCHED_STATES,
   OPENCODE_UNMAPPED_STATES,
   SKIN_STATES,
   customSkinPreview,
@@ -216,7 +217,7 @@ function render() {
 
 function uploadedCount(skin) {
   if (!skin || !skin.images) return 0;
-  return SKIN_STATES.filter(({ id }) => Boolean(skin.images[id])).length;
+  return OPENCODE_MATCHED_STATES.filter(({ id }) => Boolean(skin.images[id])).length;
 }
 
 function renderSkins() {
@@ -242,8 +243,8 @@ function renderSkins() {
       const previewSrc = skin.builtin ? skin.preview : customSkinPreview(skin);
       const tag = skin.builtin ? '内置' : '自定义';
       const meta = skin.builtin
-        ? `固定状态机 · ${SKIN_STATES.length} 个动作 · ${OPENCODE_UNMAPPED_STATES.length} 个状态暂未匹配`
-        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个动作`;
+        ? `固定状态机 · ${OPENCODE_MATCHED_STATES.length} 个原生状态动作 · ${OPENCODE_UNMAPPED_STATES.length} 个状态暂未匹配`
+        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${OPENCODE_MATCHED_STATES.length} 个原生状态动作`;
       const actions = skin.builtin
         ? `<div class="skin-actions">
              <button class="btn small" type="button" data-skin-action="preview" data-skin-id="${escapeHtml(skin.id)}">查看</button>
@@ -281,7 +282,7 @@ function renderSkins() {
 function renderEditorStates() {
   const isBuiltin = editorSkinId === BUILTIN_SKIN_ID;
   const readonly = editorReadonly || isBuiltin;
-  const mappedCards = SKIN_STATES.map((st) => {
+  const mappedCards = OPENCODE_MATCHED_STATES.map((st) => {
     let preview = '';
     let data = '';
     if (isBuiltin) {
@@ -337,7 +338,7 @@ function renderEditorStates() {
     `,
   ).join('');
   skinStateGridEl.innerHTML = `
-    <div class="state-section-divider"><span>已匹配动作的状态（${SKIN_STATES.length}）</span></div>
+    <div class="state-section-divider"><span>已匹配动作的 OpenCode 原生状态（${OPENCODE_MATCHED_STATES.length}）</span></div>
     ${mappedCards}
     <div class="state-section-divider"><span>OpenCode 其他状态钩子（${OPENCODE_UNMAPPED_STATES.length} 个，暂未匹配动作）</span></div>
     ${unmappedCards}
