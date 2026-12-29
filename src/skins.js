@@ -1,21 +1,330 @@
-// 宠物形象定义：状态机固定为 11 个大状态，内置 DeepSeek 形象与自定义形象共用同一套状态。
+// 宠物形象定义：动作状态机固定为 11 个大状态，内置 DeepSeek 形象与自定义形象共用同一套动作状态。
+// 设置页同时列出 OpenCode v2 事件契约里的全部会话/权限/表单/连接状态钩子；没有合适动作的只展示、不匹配。
 
 export const BUILTIN_SKIN_ID = 'deepseek';
 
-// 固定状态列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）
+// 已匹配动作的状态列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）。
+// hooks 仅用于设置页展示该动作对应的 OpenCode 状态/事件来源，不参与运行时状态判断。
 export const SKIN_STATES = [
-  { id: 'idle', label: '空闲', desc: '没有活跃对话，安静待机' },
-  { id: 'working', label: '工作中', desc: '有至少一个活跃对话正在处理' },
-  { id: 'thinking', label: '思考中', desc: '模型正在推理或规划下一步' },
-  { id: 'coding', label: '写代码', desc: '正在编辑或写入代码文件' },
-  { id: 'terminal', label: '执行命令', desc: '正在运行终端 / Shell 命令' },
-  { id: 'researching', label: '查资料', desc: '正在读取文件或检索资料' },
-  { id: 'busy', label: '忙碌', desc: '同时有 3 个及以上活跃对话' },
-  { id: 'tool', label: '调用工具中', desc: '有对话正在调用其他工具' },
-  { id: 'waiting', label: '等你回复', desc: '有对话正在等待用户输入' },
-  { id: 'error', label: '出错了', desc: '任一对话处于错误状态' },
-  { id: 'disconnected', label: '找不到 OpenCode', desc: '无法连接或尚未连接服务器' },
+  {
+    id: 'idle',
+    label: '空闲',
+    desc: '没有活跃对话，安静待机',
+    hooks: [
+      'session.status: idle',
+      'session.idle',
+      'session.execution.succeeded',
+      'session.execution.interrupted',
+      '/api/session/active: 会话不在活跃列表中',
+    ],
+  },
+  {
+    id: 'working',
+    label: '工作中',
+    desc: '有至少一个活跃对话正在处理（输出文本或执行结束后的过渡）',
+    hooks: [
+      '/api/session/active: running',
+      'session.status: busy',
+      'session.execution.started',
+      'session.step.first-token',
+      'session.step.streamed',
+      'session.step.ended',
+      'session.text.started',
+      'session.text.delta',
+      'session.text.ended',
+      'session.tool.success',
+      'session.shell.ended',
+    ],
+  },
+  {
+    id: 'thinking',
+    label: '思考中',
+    desc: '模型正在推理、规划下一步，或尚未产生首 token',
+    hooks: [
+      'session.step.started',
+      'session.reasoning.started',
+      'session.reasoning.delta',
+      'session.reasoning.ended',
+      '/api/session/{id}/message: 最新回复为 reasoning 或无首 token',
+    ],
+  },
+  {
+    id: 'coding',
+    label: '写代码',
+    desc: '正在编辑或写入代码文件（edit / write / patch 等工具）',
+    hooks: ['session.tool.called: edit/write/patch', '/api/session/{id}/message: 运行中的编辑工具'],
+  },
+  {
+    id: 'terminal',
+    label: '执行命令',
+    desc: '正在运行终端 / Shell 命令或 shell 类工具',
+    hooks: [
+      'session.shell.started',
+      'session.tool.called: shell/bash/terminal',
+      '/api/session/{id}/message: 运行中的 shell 消息',
+    ],
+  },
+  {
+    id: 'researching',
+    label: '查资料',
+    desc: '正在读取文件、搜索或抓取资料（read / grep / glob / web 等工具）',
+    hooks: ['session.tool.called: read/grep/glob/web', '/api/session/{id}/message: 运行中的检索工具'],
+  },
+  {
+    id: 'busy',
+    label: '忙碌',
+    desc: '同时有 3 个及以上活跃对话',
+    hooks: ['/api/session/active: ≥3 个会话'],
+  },
+  {
+    id: 'tool',
+    label: '调用工具中',
+    desc: '有对话正在调用其他工具（具体工具名会优先分流到写代码 / 执行命令 / 查资料 / 等你回复）',
+    hooks: [
+      'session.tool.input.started',
+      'session.tool.input.delta',
+      'session.tool.input.ended',
+      'session.tool.called: 其他工具',
+      'session.tool.progress',
+      'session.tool.durable',
+    ],
+  },
+  {
+    id: 'waiting',
+    label: '等你回复',
+    desc: '有对话正在等待用户输入（question / ask_user_question 工具）',
+    hooks: ['session.tool.called: question/ask_user_question', '/api/session/{id}/message: 等待输入'],
+  },
+  {
+    id: 'error',
+    label: '出错了',
+    desc: '任一对话执行或步骤失败，或最近 10 分钟内以错误结束',
+    hooks: [
+      'session.execution.failed',
+      'session.step.failed',
+      '/api/session: outcome = error/failed（10 分钟内）',
+    ],
+  },
+  {
+    id: 'disconnected',
+    label: '找不到 OpenCode',
+    desc: '无法连接或尚未连接服务器',
+    hooks: ['/api/info 或 /api/session 请求失败'],
+  },
 ];
+
+// OpenCode v2 事件契约中当前没有合适动作可以匹配的状态。
+// 它们只在设置页列出（其中部分事件会触发状态刷新），不改变固定动作状态机，也不允许为自定义形象上传图片。
+export const OPENCODE_UNMAPPED_STATES = [
+  {
+    id: 'retry',
+    label: '自动重试',
+    desc: '模型请求失败后 OpenCode 正在自动重试',
+    hooks: ['session.status: retry', 'session.retry.scheduled'],
+  },
+  {
+    id: 'permission',
+    label: '等待权限确认',
+    desc: '工具请求用户授权或授权已回复（当前仅触发刷新，暂未匹配动作）',
+    hooks: ['permission.asked', 'permission.replied'],
+  },
+  {
+    id: 'form',
+    label: '等待填写表单',
+    desc: 'OpenCode 创建、回复或取消交互表单（当前仅触发刷新，暂未匹配动作）',
+    hooks: ['form.created', 'form.replied', 'form.cancelled'],
+  },
+  {
+    id: 'compaction',
+    label: '压缩上下文',
+    desc: '会话正在压缩上下文（started / delta / ended）',
+    hooks: ['session.compaction.started', 'session.compaction.delta', 'session.compaction.ended'],
+  },
+  {
+    id: 'compaction_failed',
+    label: '上下文压缩失败',
+    desc: '会话上下文压缩失败；单次压缩失败不等同于整个任务失败',
+    hooks: ['session.compaction.failed'],
+  },
+  {
+    id: 'tool_failed',
+    label: '工具调用失败',
+    desc: '单个工具调用失败；模型可能继续处理，不等同于任务出错',
+    hooks: ['session.tool.failed'],
+  },
+  {
+    id: 'inbox',
+    label: '消息队列变化',
+    desc: '用户消息入队、投递、取消或投递方式变化',
+    hooks: [
+      'session.inbox.enqueued',
+      'session.inbox.delivered',
+      'session.inbox.delivery.changed',
+      'session.inbox.cancelled',
+    ],
+  },
+  {
+    id: 'session_lifecycle',
+    label: '会话生命周期',
+    desc: '会话创建、删除、归档、恢复、分叉、移动、重命名或查看',
+    hooks: [
+      'session.created',
+      'session.deleted',
+      'session.archived',
+      'session.unarchived',
+      'session.forked',
+      'session.moved',
+      'session.renamed',
+      'session.viewed',
+    ],
+  },
+  {
+    id: 'session_config',
+    label: '会话配置更新',
+    desc: '会话的 Agent、模型、技能、指令、权限、元数据、消息内容或合成消息更新',
+    hooks: [
+      'session.agent.selected',
+      'session.model.selected',
+      'session.skill.activated',
+      'session.instructions.updated',
+      'session.permissions',
+      'session.metadata.updated',
+      'session.message.content.updated',
+      'session.synthetic',
+    ],
+  },
+  {
+    id: 'revert',
+    label: '会话回退',
+    desc: '会话回退已暂存、已提交或已清除',
+    hooks: ['session.revert.staged', 'session.revert.committed', 'session.revert.cleared'],
+  },
+  {
+    id: 'usage',
+    label: '用量统计更新',
+    desc: '会话 token / 费用用量记录或更新',
+    hooks: ['session.usage.recorded', 'session.usage.updated'],
+  },
+  {
+    id: 'server_connected',
+    label: 'SSE 事件流已连接',
+    desc: 'OpenCode 事件流建立或重连成功，仅触发一次状态刷新',
+    hooks: ['server.connected'],
+  },
+  {
+    id: 'workspace_config',
+    label: '项目与配置更新',
+    desc: 'Agent、命令、配置、模型/提供商、技能、插件、引用、项目、工作树、文件、VCS、Web 搜索、产物或安装更新',
+    hooks: [
+      'agent.updated',
+      'artifact.updated',
+      'command.updated',
+      'config.updated',
+      'filesystem.changed',
+      'installation.updated',
+      'installation.update-available',
+      'model.updated',
+      'models-dev.refreshed',
+      'plugin.updated',
+      'project.updated',
+      'provider.updated',
+      'reference.updated',
+      'skill.updated',
+      'vcs.branch.updated',
+      'websearch.updated',
+      'worktree.resolved',
+      'worktree.updated',
+    ],
+  },
+  {
+    id: 'integration_credentials',
+    label: '集成 / 凭据 / MCP 更新',
+    desc: '集成、凭据切换以及 MCP 资源或连接状态变化',
+    hooks: [
+      'credential.switched',
+      'credential.updated',
+      'integration.updated',
+      'mcp.resources.changed',
+      'mcp.status.changed',
+    ],
+  },
+  {
+    id: 'terminal_processes',
+    label: '终端 / PTY / Shell 进程',
+    desc: '独立终端或持久化 PTY、Shell 进程的创建、更新与退出（不是会话内命令执行状态）',
+    hooks: [
+      'persistent-pty.added',
+      'persistent-pty.removed',
+      'persistent-pty.updated',
+      'pty.created',
+      'pty.deleted',
+      'pty.exited',
+      'pty.updated',
+      'shell.created',
+      'shell.deleted',
+      'shell.exited',
+    ],
+  },
+  {
+    id: 'tui',
+    label: 'TUI 界面事件',
+    desc: '终端界面执行命令、追加提示、切换会话或显示提示消息',
+    hooks: ['tui.command.execute', 'tui.prompt.append', 'tui.session.select', 'tui.toast.show'],
+  },
+  {
+    id: 'experimental',
+    label: '实验性功能事件',
+    desc: '实验性的任务、MCP、推送与空间同步事件',
+    hooks: [
+      'experimental.job.updated',
+      'experimental.mcp.event',
+      'experimental.push.updated',
+      'experimental.space.deleted',
+      'experimental.space.resync',
+      'experimental.space.updated',
+    ],
+  },
+  {
+    id: 'server_lifecycle',
+    label: '服务运行日志 / 位置关闭',
+    desc: '日志同步或位置关闭；不影响会话状态',
+    hooks: ['log.synced', 'location.shutdown'],
+  },
+];
+
+// 压缩同前缀（至少两级，如 session.reasoning.*）的连续事件，避免设置页状态卡片过长。
+export function formatHookSummary(hooks) {
+  const list = (Array.isArray(hooks) ? hooks : []).filter((hook) => typeof hook === 'string' && hook);
+  const groups = new Map();
+  for (const hook of list) {
+    if (hook.includes(':') || hook.startsWith('/')) continue;
+    const idx = hook.lastIndexOf('.');
+    if (idx <= 0) continue;
+    const prefix = hook.slice(0, idx);
+    // 只合并至少两级的子域（如 session.tool.input），不把 session.created/deleted 合并成 session.*。
+    if (prefix.split('.').length < 2) continue;
+    if (!groups.has(prefix)) groups.set(prefix, []);
+    groups.get(prefix).push(hook);
+  }
+  const collapsed = new Map();
+  for (const [prefix, items] of groups) {
+    if (items.length >= 3) collapsed.set(prefix, `${prefix}.*`);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const hook of list) {
+    const idx = hook.lastIndexOf('.');
+    const prefix = idx > 0 ? hook.slice(0, idx) : '';
+    if (!hook.includes(':') && !hook.startsWith('/') && collapsed.has(prefix)) {
+      if (seen.has(prefix)) continue;
+      seen.add(prefix);
+      out.push(collapsed.get(prefix));
+    } else {
+      out.push(hook);
+    }
+  }
+  return out.join(' · ');
+}
 
 // 内置 DeepSeek 形象（动画素材来自 dsh-pet，详见 assets/skins/deepseek/NOTICE.txt）
 export const BUILTIN_SKIN = {

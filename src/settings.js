@@ -5,8 +5,10 @@ import { applyTheme } from './theme.js';
 import {
   BUILTIN_SKIN,
   BUILTIN_SKIN_ID,
+  OPENCODE_UNMAPPED_STATES,
   SKIN_STATES,
   customSkinPreview,
+  formatHookSummary,
 } from './skins.js';
 
 const { invoke, listen } = getTauriAPI();
@@ -240,8 +242,8 @@ function renderSkins() {
       const previewSrc = skin.builtin ? skin.preview : customSkinPreview(skin);
       const tag = skin.builtin ? '内置' : '自定义';
       const meta = skin.builtin
-        ? `固定状态机 · ${SKIN_STATES.length} 个状态动画`
-        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个状态`;
+        ? `固定状态机 · ${SKIN_STATES.length} 个动作 · ${OPENCODE_UNMAPPED_STATES.length} 个状态暂未匹配`
+        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个动作`;
       const actions = skin.builtin
         ? `<div class="skin-actions">
              <button class="btn small" type="button" data-skin-action="preview" data-skin-id="${escapeHtml(skin.id)}">查看</button>
@@ -279,7 +281,7 @@ function renderSkins() {
 function renderEditorStates() {
   const isBuiltin = editorSkinId === BUILTIN_SKIN_ID;
   const readonly = editorReadonly || isBuiltin;
-  skinStateGridEl.innerHTML = SKIN_STATES.map((st) => {
+  const mappedCards = SKIN_STATES.map((st) => {
     let preview = '';
     let data = '';
     if (isBuiltin) {
@@ -314,11 +316,32 @@ function renderEditorStates() {
         <div class="state-info">
           <div class="option-title">${escapeHtml(st.label)}</div>
           <div class="option-desc">${escapeHtml(st.desc)}</div>
+          <div class="state-hooks">${escapeHtml(formatHookSummary(st.hooks))}</div>
         </div>
         <div class="state-actions">${uploadBtn}${clearBtn}</div>
       </div>
     `;
   }).join('');
+  // OpenCode 其余状态只读列出：没有合适动作时不进入固定状态机，也不能上传自定义图片。
+  const unmappedCards = OPENCODE_UNMAPPED_STATES.map(
+    (st) => `
+      <div class="skin-state-card unmapped" data-state="${escapeHtml(st.id)}">
+        <div class="state-preview"><span class="state-preview-empty">未匹配</span></div>
+        <div class="state-info">
+          <div class="option-title">${escapeHtml(st.label)}</div>
+          <div class="option-desc">${escapeHtml(st.desc)}</div>
+          <div class="state-hooks">${escapeHtml(formatHookSummary(st.hooks))}</div>
+        </div>
+        <span class="tag state-unmapped-tag">暂无动作</span>
+      </div>
+    `,
+  ).join('');
+  skinStateGridEl.innerHTML = `
+    <div class="state-section-divider"><span>已匹配动作的状态（${SKIN_STATES.length}）</span></div>
+    ${mappedCards}
+    <div class="state-section-divider"><span>OpenCode 其他状态钩子（${OPENCODE_UNMAPPED_STATES.length} 个，暂未匹配动作）</span></div>
+    ${unmappedCards}
+  `;
 }
 
 function openSkinEditor(skin, { readonly = false } = {}) {

@@ -2,13 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  BEHAVIORS,
   behaviorForState,
   createRefresher,
   normalizeFontSize,
   statusBubbleText,
   shortenText,
 } from '../src/state.js';
-import { isSafeSkinImageDataUrl, skinImageForState } from '../src/skins.js';
+import {
+  OPENCODE_UNMAPPED_STATES,
+  SKIN_STATES,
+  formatHookSummary,
+  isSafeSkinImageDataUrl,
+  skinImageForState,
+} from '../src/skins.js';
 
 const conv = (status, title = '') => ({ status, title });
 
@@ -204,6 +211,174 @@ test('skinImageForState validates data URLs and falls back', () => {
   assert.equal(skinImageForState({ builtin: false, images: { idle: png } }, 'working'), png);
   assert.equal(skinImageForState({ builtin: false, images: { idle: 'https://evil' } }, 'working'), '');
   assert.equal(skinImageForState({ builtin: true, images: { idle: png } }, 'idle'), '');
+});
+
+// OpenCode 2.4.x OpenAPI 里的全部事件类型（含 session.*、permission.*、form.* 及系统/扩展事件）。
+const OPENCODE_EVENT_HOOKS = [
+  'session.agent.selected',
+  'session.archived',
+  'session.compaction.delta',
+  'session.compaction.ended',
+  'session.compaction.failed',
+  'session.compaction.started',
+  'session.created',
+  'session.deleted',
+  'session.execution.failed',
+  'session.execution.interrupted',
+  'session.execution.started',
+  'session.execution.succeeded',
+  'session.forked',
+  'session.idle',
+  'session.inbox.cancelled',
+  'session.inbox.delivered',
+  'session.inbox.delivery.changed',
+  'session.inbox.enqueued',
+  'session.instructions.updated',
+  'session.message.content.updated',
+  'session.metadata.updated',
+  'session.model.selected',
+  'session.moved',
+  'session.permissions',
+  'session.reasoning.delta',
+  'session.reasoning.ended',
+  'session.reasoning.started',
+  'session.renamed',
+  'session.retry.scheduled',
+  'session.revert.cleared',
+  'session.revert.committed',
+  'session.revert.staged',
+  'session.shell.ended',
+  'session.shell.started',
+  'session.skill.activated',
+  'session.status',
+  'session.step.ended',
+  'session.step.failed',
+  'session.step.first-token',
+  'session.step.started',
+  'session.step.streamed',
+  'session.synthetic',
+  'session.text.delta',
+  'session.text.ended',
+  'session.text.started',
+  'session.tool.called',
+  'session.tool.durable',
+  'session.tool.failed',
+  'session.tool.input.delta',
+  'session.tool.input.ended',
+  'session.tool.input.started',
+  'session.tool.progress',
+  'session.tool.success',
+  'session.unarchived',
+  'session.usage.recorded',
+  'session.usage.updated',
+  'session.viewed',
+  'permission.asked',
+  'permission.replied',
+  'form.created',
+  'form.replied',
+  'form.cancelled',
+  'server.connected',
+  'agent.updated',
+  'artifact.updated',
+  'command.updated',
+  'config.updated',
+  'credential.switched',
+  'credential.updated',
+  'experimental.job.updated',
+  'experimental.mcp.event',
+  'experimental.push.updated',
+  'experimental.space.deleted',
+  'experimental.space.resync',
+  'experimental.space.updated',
+  'filesystem.changed',
+  'installation.update-available',
+  'installation.updated',
+  'integration.updated',
+  'location.shutdown',
+  'log.synced',
+  'mcp.resources.changed',
+  'mcp.status.changed',
+  'model.updated',
+  'models-dev.refreshed',
+  'persistent-pty.added',
+  'persistent-pty.removed',
+  'persistent-pty.updated',
+  'plugin.updated',
+  'project.updated',
+  'provider.updated',
+  'pty.created',
+  'pty.deleted',
+  'pty.exited',
+  'pty.updated',
+  'reference.updated',
+  'shell.created',
+  'shell.deleted',
+  'shell.exited',
+  'skill.updated',
+  'tui.command.execute',
+  'tui.prompt.append',
+  'tui.session.select',
+  'tui.toast.show',
+  'vcs.branch.updated',
+  'websearch.updated',
+  'worktree.resolved',
+  'worktree.updated',
+];
+
+test('settings state catalog lists every OpenCode event hook', () => {
+  const normalize = (hook) => hook.split(':')[0];
+  const mappedBehaviors = SKIN_STATES.map((state) => state.id);
+  const unmappedIds = OPENCODE_UNMAPPED_STATES.map((state) => state.id);
+  assert.equal(new Set(mappedBehaviors).size, mappedBehaviors.length);
+  assert.equal(new Set(unmappedIds).size, unmappedIds.length);
+  assert.ok(mappedBehaviors.every((id) => Boolean(BEHAVIORS[id])));
+  assert.ok(unmappedIds.every((id) => !BEHAVIORS[id]));
+
+  const mappedHooks = SKIN_STATES.flatMap((state) => state.hooks || []);
+  const unmappedHooks = OPENCODE_UNMAPPED_STATES.flatMap((state) => state.hooks || []);
+  const mappedBases = new Set(mappedHooks.map(normalize));
+  const unmappedBases = new Set(unmappedHooks.map(normalize));
+  const reference = new Set(OPENCODE_EVENT_HOOKS);
+
+  for (const hook of OPENCODE_EVENT_HOOKS) {
+    assert.ok(
+      mappedBases.has(hook) || unmappedBases.has(hook),
+      `OpenCode hook ${hook} is missing from the settings state catalog`,
+    );
+  }
+  for (const hook of unmappedHooks) {
+    assert.ok(reference.has(normalize(hook)), `unmapped hook ${hook} is not a known OpenCode event`);
+  }
+  for (const hook of mappedHooks) {
+    assert.ok(
+      hook.startsWith('/api/') || reference.has(normalize(hook)),
+      `mapped hook ${hook} is neither a known OpenCode event nor an API source`,
+    );
+  }
+  // 同一事件类型不能既被标为已匹配又被标为未匹配（session.status 按 idle/busy/retry 变体区分）。
+  for (const hook of OPENCODE_EVENT_HOOKS) {
+    if (hook === 'session.status') continue;
+    assert.ok(!(mappedBases.has(hook) && unmappedBases.has(hook)), `${hook} is both mapped and unmapped`);
+  }
+});
+
+test('formatHookSummary collapses nested event families only', () => {
+  assert.equal(
+    formatHookSummary([
+      'session.reasoning.started',
+      'session.reasoning.delta',
+      'session.reasoning.ended',
+    ]),
+    'session.reasoning.*',
+  );
+  assert.equal(
+    formatHookSummary(['session.created', 'session.deleted', 'session.archived']),
+    'session.created · session.deleted · session.archived',
+  );
+  assert.equal(
+    formatHookSummary(['session.tool.called: edit/write', 'session.tool.input.started']),
+    'session.tool.called: edit/write · session.tool.input.started',
+  );
 });
 
 test('createRefresher coalesces triggers while a refresh is in flight', async () => {

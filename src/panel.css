@@ -716,6 +716,49 @@ body.panel-body {
   margin-top: 2px;
 }
 
+.state-hooks {
+  margin-top: 4px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.state-section-divider {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.state-section-divider:first-child {
+  margin-top: 0;
+}
+
+.state-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.skin-state-card.unmapped {
+  opacity: 0.82;
+  border-style: dashed;
+}
+
+.state-unmapped-tag {
+  align-self: start;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
 .state-actions {
   display: flex;
   flex-direction: column;
