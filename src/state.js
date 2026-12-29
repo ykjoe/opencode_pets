@@ -6,11 +6,22 @@ export const BEHAVIORS = {
   disconnected: { text: '找不到 OpenCode' },
   error: { text: '出错了！' },
   busy: { text: '好忙呀…' },
+  coding: { text: '写代码中' },
+  terminal: { text: '执行命令中' },
+  researching: { text: '查资料中' },
+  thinking: { text: '思考中' },
   tool: { text: '调用工具中' },
   waiting: { text: '等你回复' },
   working: { text: '工作中' },
   idle: { text: '空闲' },
 };
+
+// 活跃会话的细分动作优先级：具体工具动作优先于纯思考，多个会话同时活跃时取最能说明当前工作的那个
+export const ACTIVITY_PRIORITY = ['coding', 'terminal', 'researching', 'thinking'];
+
+function conversationWithActivity(state, activity) {
+  return (state?.conversations || []).find((c) => c && c.activity === activity);
+}
 
 export function behaviorForState(state) {
   if (!state || !state.connected) return 'disconnected';
@@ -20,6 +31,9 @@ export function behaviorForState(state) {
 
   if (conversations.some((c) => c && c.status === 'error')) return 'error';
   if (active >= 3) return 'busy';
+  for (const activity of ACTIVITY_PRIORITY) {
+    if (conversations.some((c) => c && c.activity === activity)) return activity;
+  }
   if (conversations.some((c) => c && c.status === 'tool_calling')) return 'tool';
   if (conversations.some((c) => c && c.status === 'waiting_input')) return 'waiting';
   if (active >= 1) return 'working';
@@ -51,6 +65,27 @@ export function statusBubbleText(behavior, state) {
     }
     case 'busy':
       return `忙碌中 · ${active} 个任务同时进行`;
+    case 'coding':
+    case 'terminal':
+    case 'researching':
+    case 'thinking': {
+      const prefix = {
+        coding: '写代码',
+        terminal: '执行命令',
+        researching: '查资料',
+        thinking: '思考中',
+      }[behavior];
+      const match = conversationWithActivity(state, behavior);
+      const title = match && match.title ? shortenText(match.title) : '';
+      return title
+        ? `${prefix}：${title}`
+        : {
+            coding: '写代码中',
+            terminal: '执行命令中',
+            researching: '查资料中',
+            thinking: '思考中',
+          }[behavior];
+    }
     case 'tool': {
       const title = conversationTitleWithStatus(state, ['tool_calling']);
       return title ? `调用工具：${title}` : '调用工具中';

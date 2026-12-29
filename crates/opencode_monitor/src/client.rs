@@ -13,7 +13,7 @@
 //! - `GET /api/event` — Server-Sent Events 实时事件流（不用插件的官方实时推送）
 
 use crate::error::MonitorError;
-use crate::model::{Conversation, ConversationStatus, MonitorState};
+use crate::model::{Conversation, ConversationActivity, ConversationStatus, MonitorState};
 use base64::{Engine as _, engine::general_purpose};
 use reqwest::blocking::Client;
 use serde::de::DeserializeOwned;
@@ -47,6 +47,8 @@ const REQUEST_TIMEOUT_SECS: u64 = 10;
 const SSE_READ_TIMEOUT_SECS: u64 = 30;
 /// 失败/错误会话保留为 `Error` 状态的时间窗口（毫秒），避免历史失败让宠物永久报错。
 const RECENT_ERROR_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// 判断活跃会话细分动作时只读取最近几条消息，避免轮询拖慢状态刷新。
+const ACTIVITY_MESSAGE_LIMIT: usize = 5;
 
 /// OpenCode 服务器返回的单个会话（原始 API 结构）。
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -245,14 +247,65 @@ impl MonitorClient {
         // 活跃会话接口失败必须向上传播为连接错误，不能静默当成“全部空闲”。
         let active = self.fetch_active_sessions()?;
 
-        let conversations: Vec<Conversation> = resp
+        let mut conversations: Vec<Conversation> = resp
             .data
             .into_iter()
             .map(|s| session_to_conversation(s, &active))
             .collect();
+        self.enrich_activities(&mut conversations);
 
         debug!(count = conversations.len(), "fetched conversations");
         Ok(conversations)
+    }
+
+    /// 为活跃会话补充细分动作；消息接口失败时保留粗粒度状态，不影响监控连接。
+    fn enrich_activities(&self, conversations: &mut [Conversation]) {
+        for conversation in conversations {
+            if !matches!(
+                conversation.status,
+                ConversationStatus::Running | ConversationStatus::ToolCalling
+            ) {
+                continue;
+            }
+            match self.fetch_session_activity(&conversation.id) {
+                Ok(Some(ActivityHint::Activity(activity))) => {
+                    conversation.activity = Some(activity);
+                }
+                Ok(Some(ActivityHint::ToolCalling)) => {
+                    conversation.status = ConversationStatus::ToolCalling;
+                    conversation.activity = None;
+                }
+                Ok(Some(ActivityHint::WaitingInput)) => {
+                    conversation.status = ConversationStatus::WaitingInput;
+                    conversation.activity = None;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    debug!(
+                        session_id = %conversation.id,
+                        error = %error,
+                        "failed to inspect session messages; keeping coarse status"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 读取活跃会话最近消息并推导细分动作。
+    fn fetch_session_activity(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<ActivityHint>, MonitorError> {
+        let path = format!(
+            "{API_SESSIONS_PATH}/{session_id}/message?limit={ACTIVITY_MESSAGE_LIMIT}&order=desc"
+        );
+        let resp: serde_json::Value = self.get_json(&path)?;
+        let messages = resp
+            .get("data")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        Ok(classify_activity_messages(messages))
     }
 
     /// 获取活跃会话及状态映射。
@@ -490,7 +543,100 @@ fn session_to_conversation(
         last_message_at,
         message_count: 0,
         token_count,
+        activity: None,
     }
+}
+
+/// 从活跃会话最近消息推导出的动作提示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ActivityHint {
+    Activity(ConversationActivity),
+    ToolCalling,
+    WaitingInput,
+}
+
+/// 工具名 → 细分动作；未知工具回退到通用工具调用状态。
+fn classify_tool_name(name: &str) -> ActivityHint {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.rsplit(['.', ':']).next().unwrap_or(lower.as_str());
+    match base {
+        "shell" | "bash" | "terminal" | "run_command" | "execute" => {
+            ActivityHint::Activity(ConversationActivity::Terminal)
+        }
+        "edit" | "write" | "patch" | "apply_patch" | "multiedit" | "create_file" => {
+            ActivityHint::Activity(ConversationActivity::Coding)
+        }
+        "read" | "grep" | "glob" | "webfetch" | "websearch" | "find" | "list" | "search" => {
+            ActivityHint::Activity(ConversationActivity::Researching)
+        }
+        "question" | "ask_user_question" => ActivityHint::WaitingInput,
+        _ => ActivityHint::ToolCalling,
+    }
+}
+
+/// 根据 `order=desc` 的最近消息判断当前动作。
+///
+/// 优先识别仍在 running/streaming 的工具调用；没有执行中工具时，再根据最新
+/// assistant 消息是否尚未完成、是否仍在 reasoning 阶段推断“思考中”。已结束
+/// 的 assistant 消息（等待下一步工具/回复）返回 `None`，交给粗粒度 Running。
+fn classify_activity_messages(messages: &[serde_json::Value]) -> Option<ActivityHint> {
+    for message in messages {
+        let message_type = message
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if message_type == "shell" {
+            if message.get("status").and_then(serde_json::Value::as_str) == Some("running") {
+                return Some(ActivityHint::Activity(ConversationActivity::Terminal));
+            }
+            continue;
+        }
+        if message_type != "assistant" {
+            continue;
+        }
+
+        let content = message.get("content").and_then(serde_json::Value::as_array);
+        if let Some(parts) = content {
+            for part in parts.iter().rev() {
+                if part.get("type").and_then(serde_json::Value::as_str) != Some("tool") {
+                    continue;
+                }
+                let status = part
+                    .pointer("/state/status")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                if status == "running" || status == "streaming" {
+                    let name = part
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    return Some(classify_tool_name(name));
+                }
+            }
+        }
+
+        let completed = message
+            .pointer("/time/completed")
+            .and_then(serde_json::Value::as_f64)
+            .is_some();
+        if !completed {
+            let first_token = message
+                .pointer("/time/firstToken")
+                .and_then(serde_json::Value::as_f64)
+                .is_some();
+            let empty = content.is_none_or(|parts| parts.is_empty());
+            let last_type = content
+                .and_then(|parts| parts.last())
+                .and_then(|part| part.get("type"))
+                .and_then(serde_json::Value::as_str);
+            if empty || !first_token || last_type == Some("reasoning") {
+                return Some(ActivityHint::Activity(ConversationActivity::Thinking));
+            }
+        }
+        // 最新 assistant 消息已决定阶段，不回看更早消息避免陈旧状态。
+        return None;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -623,15 +769,104 @@ mod tests {
         let active_body =
             r#"{"data":{"ses_run":{"type":"running"},"ses_wait":{"type":"waiting_input"}}}"#
                 .to_string();
-        let (url, handle) = spawn_http_mock(vec![(200, session_body), (200, active_body)]);
+        let message_body = r#"{"data":[{"type":"assistant","time":{"created":1},"content":[{"type":"tool","name":"shell","state":{"status":"running"}}]}]}"#
+            .to_string();
+        let (url, handle) = spawn_http_mock(vec![
+            (200, session_body),
+            (200, active_body),
+            (200, message_body),
+        ]);
         let client = MonitorClient::new(url, "pw".to_string()).unwrap();
         let convs = client.fetch_conversations().unwrap();
         assert_eq!(convs.len(), 2);
         let run = convs.iter().find(|c| c.id == "ses_run").unwrap();
         assert!(matches!(run.status, ConversationStatus::Running));
+        assert_eq!(run.activity, Some(ConversationActivity::Terminal));
         let wait = convs.iter().find(|c| c.id == "ses_wait").unwrap();
         assert!(matches!(wait.status, ConversationStatus::WaitingInput));
+        assert_eq!(wait.activity, None);
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn classifies_running_tool_names_and_question() {
+        assert_eq!(
+            classify_tool_name("shell"),
+            ActivityHint::Activity(ConversationActivity::Terminal)
+        );
+        assert_eq!(
+            classify_tool_name("functions.edit"),
+            ActivityHint::Activity(ConversationActivity::Coding)
+        );
+        assert_eq!(
+            classify_tool_name("read"),
+            ActivityHint::Activity(ConversationActivity::Researching)
+        );
+        assert_eq!(
+            classify_tool_name("mystery_tool"),
+            ActivityHint::ToolCalling
+        );
+        assert_eq!(classify_tool_name("question"), ActivityHint::WaitingInput);
+    }
+
+    #[test]
+    fn classifies_thinking_and_generic_working_phases() {
+        let thinking = serde_json::json!({
+            "type": "assistant",
+            "time": {"created": 1},
+            "content": [{"type": "reasoning", "text": "..."}]
+        });
+        assert_eq!(
+            classify_activity_messages(&[thinking]),
+            Some(ActivityHint::Activity(ConversationActivity::Thinking))
+        );
+
+        let before_first_token = serde_json::json!({
+            "type": "assistant",
+            "time": {"created": 1},
+            "content": []
+        });
+        assert_eq!(
+            classify_activity_messages(&[before_first_token]),
+            Some(ActivityHint::Activity(ConversationActivity::Thinking))
+        );
+
+        let completed = serde_json::json!({
+            "type": "assistant",
+            "time": {"created": 1, "completed": 2},
+            "content": [{"type": "text", "text": "done"}]
+        });
+        assert_eq!(classify_activity_messages(&[completed]), None);
+
+        let streaming_text = serde_json::json!({
+            "type": "assistant",
+            "time": {"created": 1, "firstToken": 2},
+            "content": [{"type": "text", "text": "hello"}]
+        });
+        assert_eq!(classify_activity_messages(&[streaming_text]), None);
+
+        let running_edit = serde_json::json!({
+            "type": "assistant",
+            "time": {"created": 1},
+            "content": [{
+                "type": "tool",
+                "name": "edit",
+                "state": {"status": "running"}
+            }]
+        });
+        assert_eq!(
+            classify_activity_messages(&[running_edit]),
+            Some(ActivityHint::Activity(ConversationActivity::Coding))
+        );
+
+        let running_shell_message = serde_json::json!({
+            "type": "shell",
+            "status": "running"
+        });
+        assert_eq!(
+            classify_activity_messages(&[running_shell_message]),
+            Some(ActivityHint::Activity(ConversationActivity::Terminal))
+        );
     }
 
     #[test]

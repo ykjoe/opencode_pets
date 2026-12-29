@@ -79,6 +79,22 @@ body {
   border-color: rgba(34, 197, 94, 0.65);
 }
 
+.status-bubble[data-behavior='thinking'] {
+  border-color: rgba(45, 212, 191, 0.7);
+}
+
+.status-bubble[data-behavior='coding'] {
+  border-color: rgba(96, 165, 250, 0.75);
+}
+
+.status-bubble[data-behavior='terminal'] {
+  border-color: rgba(163, 230, 53, 0.7);
+}
+
+.status-bubble[data-behavior='researching'] {
+  border-color: rgba(232, 121, 249, 0.65);
+}
+
 .status-bubble[data-behavior='busy'] {
   border-color: rgba(245, 158, 11, 0.65);
 }
@@ -176,10 +192,10 @@ body {
   display: none;
 }
 
-/* 内置 WebM 由 WASM 解码后绘制到 300×336 的裁剪画布（源帧 640×360 中截取 336 高），
-   按 16:9 原显示高度的 336/360 缩放，保持角色大小与 GIF 立绘一致 */
+/* 内置 WebM 由 WASM 解码后绘制到 300×338 的裁剪画布（源帧 640×360 中截取 338 高），
+   按 16:9 原显示高度的 338/360 缩放，保持角色大小与 GIF 立绘一致 */
 .pet-canvas {
-  height: calc(var(--pet-size, 152px) * 0.9737 * 0.933333);
+  height: calc(var(--pet-size, 152px) * 0.9737 * 0.938889);
   width: auto;
   max-width: none;
   background: transparent;

@@ -9,7 +9,7 @@
 // 页面定时器；改由 Rust 后端在动画激活期间发送 `pet-anim-tick` 事件，前端每次
 // 收到事件调用 WebmPlayer.tick() 按时间戳选帧并绘制。
 
-export const WEBM_CROP = { x: 152, y: 0, w: 300, h: 336 };
+export const WEBM_CROP = { x: 152, y: 0, w: 300, h: 338 };
 
 // libav.js 的像素格式枚举：AV_PIX_FMT_YUVA420P = 33（Y/U/V 三个分量 + 全尺寸 Alpha 平面）
 const AV_PIX_FMT_YUVA420P = 33;

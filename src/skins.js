@@ -1,4 +1,4 @@
-// 宠物形象定义：状态机固定为 7 个大状态，内置 DeepSeek 形象与自定义形象共用同一套状态。
+// 宠物形象定义：状态机固定为 11 个大状态，内置 DeepSeek 形象与自定义形象共用同一套状态。
 
 export const BUILTIN_SKIN_ID = 'deepseek';
 
@@ -6,8 +6,12 @@ export const BUILTIN_SKIN_ID = 'deepseek';
 export const SKIN_STATES = [
   { id: 'idle', label: '空闲', desc: '没有活跃对话，安静待机' },
   { id: 'working', label: '工作中', desc: '有至少一个活跃对话正在处理' },
+  { id: 'thinking', label: '思考中', desc: '模型正在推理或规划下一步' },
+  { id: 'coding', label: '写代码', desc: '正在编辑或写入代码文件' },
+  { id: 'terminal', label: '执行命令', desc: '正在运行终端 / Shell 命令' },
+  { id: 'researching', label: '查资料', desc: '正在读取文件或检索资料' },
   { id: 'busy', label: '忙碌', desc: '同时有 3 个及以上活跃对话' },
-  { id: 'tool', label: '调用工具中', desc: '有对话正在调用工具' },
+  { id: 'tool', label: '调用工具中', desc: '有对话正在调用其他工具' },
   { id: 'waiting', label: '等你回复', desc: '有对话正在等待用户输入' },
   { id: 'error', label: '出错了', desc: '任一对话处于错误状态' },
   { id: 'disconnected', label: '找不到 OpenCode', desc: '无法连接或尚未连接服务器' },
@@ -23,6 +27,10 @@ export const BUILTIN_SKIN = {
   assets: {
     idle: './assets/skins/deepseek/idle.webm',
     working: './assets/skins/deepseek/working.webm',
+    thinking: './assets/skins/deepseek/thinking.webm',
+    coding: './assets/skins/deepseek/coding.webm',
+    terminal: './assets/skins/deepseek/terminal.webm',
+    researching: './assets/skins/deepseek/researching.webm',
     busy: './assets/skins/deepseek/busy.webm',
     tool: './assets/skins/deepseek/tool.webm',
     waiting: './assets/skins/deepseek/waiting.webm',
@@ -33,6 +41,10 @@ export const BUILTIN_SKIN = {
   fallbackGifs: {
     idle: './assets/skins/deepseek/idle.gif',
     working: './assets/skins/deepseek/working.gif',
+    thinking: './assets/skins/deepseek/thinking.gif',
+    coding: './assets/skins/deepseek/coding.gif',
+    terminal: './assets/skins/deepseek/terminal.gif',
+    researching: './assets/skins/deepseek/researching.gif',
     busy: './assets/skins/deepseek/busy.gif',
     tool: './assets/skins/deepseek/tool.gif',
     waiting: './assets/skins/deepseek/waiting.gif',

@@ -24,6 +24,26 @@ pub struct Conversation {
     pub message_count: u64,
     /// Token 总数，可能为空。
     pub token_count: Option<u64>,
+    /// 活跃会话当前更细粒度的动作，供前端选择对应动画；非活跃会话为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<ConversationActivity>,
+}
+
+/// 活跃会话的细分动作：由最近消息中的工具调用或推理/回复阶段推导。
+///
+/// 该字段只用于前端在固定大状态机内选择更贴切的动作动画，不改变
+/// `ConversationStatus` 的权威状态语义；非活跃会话或消息读取失败时为空。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationActivity {
+    /// 模型正在推理、规划下一步或等待首个 token。
+    Thinking,
+    /// 正在编辑或写入文件（edit/write/patch 等工具）。
+    Coding,
+    /// 正在执行终端/Shell 命令。
+    Terminal,
+    /// 正在读取文件、搜索或抓取资料（read/grep/web 等工具）。
+    Researching,
 }
 
 /// OpenCode 对话状态枚举。

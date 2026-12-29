@@ -63,6 +63,93 @@ test('behaviorForState enforces priority error > busy > tool > waiting > working
   );
 });
 
+test('behaviorForState selects finer activities with coding > terminal > researching > thinking', () => {
+  const base = { connected: true, active_conversations: 1 };
+  assert.equal(
+    behaviorForState({
+      ...base,
+      conversations: [
+        conv('running', 'a'),
+        { status: 'running', activity: 'terminal' },
+        { status: 'running', activity: 'coding' },
+      ],
+    }),
+    'coding',
+  );
+  assert.equal(
+    behaviorForState({
+      ...base,
+      conversations: [
+        { status: 'running', activity: 'terminal' },
+        { status: 'running', activity: 'researching' },
+        { status: 'running', activity: 'thinking' },
+      ],
+    }),
+    'terminal',
+  );
+  assert.equal(
+    behaviorForState({
+      ...base,
+      conversations: [
+        { status: 'running', activity: 'researching' },
+        { status: 'running', activity: 'thinking' },
+      ],
+    }),
+    'researching',
+  );
+  assert.equal(
+    behaviorForState({
+      ...base,
+      conversations: [{ status: 'running', activity: 'thinking' }],
+    }),
+    'thinking',
+  );
+  // 忙碌/错误仍优先于细分动作；细分动作优先于通用工具与等待
+  assert.equal(
+    behaviorForState({
+      connected: true,
+      active_conversations: 3,
+      conversations: [{ status: 'running', activity: 'coding' }],
+    }),
+    'busy',
+  );
+  assert.equal(
+    behaviorForState({
+      ...base,
+      conversations: [
+        { status: 'running', activity: 'coding' },
+        conv('tool_calling'),
+        conv('waiting_input'),
+      ],
+    }),
+    'coding',
+  );
+});
+
+test('statusBubbleText reflects fine activity titles and fallbacks', () => {
+  const state = {
+    connected: true,
+    active_conversations: 1,
+    conversations: [{ status: 'running', activity: 'coding', title: '重构状态机' }],
+  };
+  assert.equal(statusBubbleText('coding', state), '写代码：重构状态机');
+  assert.equal(statusBubbleText('terminal', { ...state, conversations: [] }), '执行命令中');
+  assert.equal(
+    statusBubbleText('researching', {
+      ...state,
+      conversations: [{ status: 'running', activity: 'researching', title: '查 API 文档' }],
+    }),
+    '查资料：查 API 文档',
+  );
+  assert.equal(
+    statusBubbleText('thinking', {
+      ...state,
+      conversations: [{ status: 'running', activity: 'thinking', title: '设计方案' }],
+    }),
+    '思考中：设计方案',
+  );
+});
+
 test('shortenText truncates by unicode code points', () => {
   assert.equal(shortenText('  hello  '), 'hello');
   assert.equal(shortenText('一二三四五六', 4), '一二三四…');

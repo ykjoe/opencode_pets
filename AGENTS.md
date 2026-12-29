@@ -38,7 +38,7 @@ Implement `opencode_monitor` as a read-only client terminal for an already-runni
 
 - Discovery: read `$XDG_STATE_HOME/opencode/service.json` `url`; fallback to `opencode service status` stdout. A configured server profile with non-empty `url` overrides discovery.
 - Auth: password from selected profile, else read `"password"` from `~/.config/opencode/service.json`.
-- Fetch: only read conversation list/status via OpenCode v2 API. HTTP polling as fallback; SSE (`GET /api/event`) for realtime.
+- Fetch: only read conversation list/status and best-effort latest active-session messages via OpenCode v2 API. HTTP polling as fallback; SSE (`GET /api/event`) for realtime. Message-detail failures must degrade to coarse state, never disconnect the pet.
 - Degradation: on network error, auth failure, or server not running, show `disconnected` pet behavior and keep polling. Never crash or block the Tauri main thread.
 
 ## Documentation Consistency (Enforced)

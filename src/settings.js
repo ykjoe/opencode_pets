@@ -240,7 +240,7 @@ function renderSkins() {
       const previewSrc = skin.builtin ? skin.preview : customSkinPreview(skin);
       const tag = skin.builtin ? '内置' : '自定义';
       const meta = skin.builtin
-        ? '固定状态机 · 7 个状态动画'
+        ? `固定状态机 · ${SKIN_STATES.length} 个状态动画`
         : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个状态`;
       const actions = skin.builtin
         ? `<div class="skin-actions">

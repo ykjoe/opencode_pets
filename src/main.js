@@ -241,15 +241,7 @@ function applyBehavior(behavior, state) {
   const info = BEHAVIORS[behavior] || BEHAVIORS.idle;
   currentBehavior = BEHAVIORS[behavior] ? behavior : 'idle';
 
-  petEl.classList.remove(
-    'behavior-idle',
-    'behavior-working',
-    'behavior-busy',
-    'behavior-tool',
-    'behavior-waiting',
-    'behavior-error',
-    'behavior-disconnected',
-  );
+  petEl.classList.remove(...Object.keys(BEHAVIORS).map((id) => `behavior-${id}`));
   petEl.classList.add(`behavior-${currentBehavior}`);
   updateSkinMedia(currentBehavior);
 
@@ -351,6 +343,30 @@ const RELEVANT_EVENT_TYPES = [
   'session.created',
   'session.updated',
   'session.deleted',
+  'session.status',
+  'session.idle',
+  'session.execution.started',
+  'session.execution.succeeded',
+  'session.execution.failed',
+  'session.execution.interrupted',
+  'session.step.started',
+  'session.step.first-token',
+  'session.step.ended',
+  'session.step.failed',
+  'session.reasoning.started',
+  'session.reasoning.ended',
+  'session.text.started',
+  'session.text.ended',
+  'session.tool.called',
+  'session.tool.success',
+  'session.tool.failed',
+  'session.shell.started',
+  'session.shell.ended',
+  'session.compaction.started',
+  'session.compaction.ended',
+  'session.compaction.failed',
+  'permission.asked',
+  'permission.replied',
   'message.created',
   'message.updated',
   'tool.call',

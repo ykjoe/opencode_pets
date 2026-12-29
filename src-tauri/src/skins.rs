@@ -1,6 +1,6 @@
 //! 自定义宠物形象存储。
 //!
-//! 状态机固定为 [`SKIN_STATES`] 中的 7 个大状态；每套自定义形象为每个状态保存一张
+//! 状态机固定为 [`SKIN_STATES`] 中的 11 个大状态；每套自定义形象为每个状态保存一张
 //! 图片（以 data URL 形式存取），未提供的状态由前端回退到空闲形象。内置的
 //! DeepSeek 形象打包在前端资源里，不写入本文件。
 //!
@@ -17,9 +17,13 @@ use std::path::PathBuf;
 pub const BUILTIN_SKIN_ID: &str = "deepseek";
 
 /// 固定状态机的状态 ID（顺序与前端状态列表一致）。
-pub const SKIN_STATES: [&str; 7] = [
+pub const SKIN_STATES: [&str; 11] = [
     "idle",
     "working",
+    "thinking",
+    "coding",
+    "terminal",
+    "researching",
     "busy",
     "tool",
     "waiting",
