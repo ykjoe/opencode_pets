@@ -260,9 +260,9 @@
             </div>
           </div>
           <p class="hint-text">
-            每套形象都使用同一套固定动作状态机（空闲 / 工作中 / 思考中 / 写代码 / 执行命令 / 查资料 /
-            忙碌 / 调用工具中 / 等你回复 / 出错了 / 找不到 OpenCode）。左侧选择想使用的形象，切换后点击底部“保存设置”生效；自定义形象可点“编辑”上传图片。
-            点击“查看”或“编辑”可看到 OpenCode 支持的全部状态钩子：已匹配动作的状态可播放 / 上传图片，暂未匹配动作的状态只列出、不驱动宠物动作。
+            每套形象都使用同一套固定状态机（空闲 / 工作中 / 思考中 / 写代码 / 执行命令 / 查资料 /
+            调用工具中 / 等你回复 / 出错了 / 找不到 OpenCode），设置页的状态图片与状态机一一对应。
+            左侧选择想使用的形象，切换后点击底部“保存设置”生效；点击“查看”或“编辑”可按“玩耍 / 动作 / OpenCode 状态”浏览内置动画与 OpenCode hooks，自定义形象可在“OpenCode 状态”中上传图片。
           </p>
           <div id="skin-list" class="skin-list"></div>
           <p class="hint-text">
@@ -301,9 +301,15 @@
             />
           </div>
           <p class="hint-text">
-            动作状态机固定不变，请为每个已匹配动作的 OpenCode 原生状态上传一张对应图片（留空的状态会回退到空闲状态图片）。
-            未匹配动作的 OpenCode 状态仅在下方列出，不参与上传和播放；建议使用透明背景的方形图片。
+            状态机固定不变，请为每个状态上传一张对应图片（留空的状态会回退到空闲状态图片）。
+            “玩耍 / 动作”展示内置 dsh-pet 动画预览，不参与 OpenCode 状态机；“OpenCode 状态”下方列出 Opencode hooks（未匹配动作的 hook 只列出、不上传）。
+            建议使用透明背景的方形图片。
           </p>
+          <div class="skin-editor-tabs" role="tablist" aria-label="宠物形象分类">
+            <button class="skin-editor-tab" type="button" role="tab" data-editor-tab="play" aria-selected="false">玩耍</button>
+            <button class="skin-editor-tab" type="button" role="tab" data-editor-tab="action" aria-selected="false">动作</button>
+            <button class="skin-editor-tab active" type="button" role="tab" data-editor-tab="opencode" aria-selected="true">OpenCode 状态</button>
+          </div>
           <div id="skin-state-grid" class="skin-state-grid"></div>
           <p id="skin-editor-status" class="status-text"></p>
         </div>

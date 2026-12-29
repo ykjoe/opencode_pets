@@ -5,8 +5,11 @@ import { applyTheme } from './theme.js';
 import {
   BUILTIN_SKIN,
   BUILTIN_SKIN_ID,
+  CLIENT_RUNTIME_STATES,
   OPENCODE_MATCHED_STATES,
   OPENCODE_UNMAPPED_STATES,
+  SKIN_ACTION_ANIMATIONS,
+  SKIN_PLAY_ACTIONS,
   SKIN_STATES,
   customSkinPreview,
   formatHookSummary,
@@ -78,6 +81,7 @@ let probing = false;
 let editorSkinId = null;
 let editorImages = {};
 let editorReadonly = false;
+let editorTab = 'opencode';
 
 function setStatus(message, kind) {
   statusEl.textContent = message || '';
@@ -217,7 +221,7 @@ function render() {
 
 function uploadedCount(skin) {
   if (!skin || !skin.images) return 0;
-  return OPENCODE_MATCHED_STATES.filter(({ id }) => Boolean(skin.images[id])).length;
+  return SKIN_STATES.filter(({ id }) => Boolean(skin.images[id])).length;
 }
 
 function renderSkins() {
@@ -243,8 +247,8 @@ function renderSkins() {
       const previewSrc = skin.builtin ? skin.preview : customSkinPreview(skin);
       const tag = skin.builtin ? '内置' : '自定义';
       const meta = skin.builtin
-        ? `固定状态机 · ${OPENCODE_MATCHED_STATES.length} 个原生状态动作 · ${OPENCODE_UNMAPPED_STATES.length} 个状态暂未匹配`
-        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${OPENCODE_MATCHED_STATES.length} 个原生状态动作`;
+        ? `固定状态机 · ${SKIN_STATES.length} 个状态 · ${SKIN_PLAY_ACTIONS.length + SKIN_ACTION_ANIMATIONS.length} 个玩耍/动作动画 · Opencode hooks`
+        : `固定状态机 · 已上传 ${uploadedCount(skin)}/${SKIN_STATES.length} 个状态图片`;
       const actions = skin.builtin
         ? `<div class="skin-actions">
              <button class="btn small" type="button" data-skin-action="preview" data-skin-id="${escapeHtml(skin.id)}">查看</button>
@@ -279,29 +283,45 @@ function renderSkins() {
     .join('');
 }
 
-function renderEditorStates() {
-  const isBuiltin = editorSkinId === BUILTIN_SKIN_ID;
-  const readonly = editorReadonly || isBuiltin;
-  const mappedCards = OPENCODE_MATCHED_STATES.map((st) => {
-    let preview = '';
-    let data = '';
-    if (isBuiltin) {
-      // 内置形象只读预览：展示打包的 GIF 动画（WebM 无法播放时的回退素材，同为本地资源）
-      const gifSrc = BUILTIN_SKIN.fallbackGifs?.[st.id] || BUILTIN_SKIN.assets?.[st.id];
-      preview = gifSrc
-        ? `<img class="state-preview-img" src="${escapeHtml(gifSrc)}" alt="" />`
-        : '<span class="state-preview-empty">无预览</span>';
-    } else {
-      data = editorImages[st.id] || '';
-      preview = data
-        ? `<img class="state-preview-img" src="${escapeHtml(data)}" alt="" />`
-        : '<span class="state-preview-empty">未上传</span>';
-    }
-    const clearBtn = !readonly && data
-      ? `<button class="btn small" type="button" data-state-clear="${st.id}">清除</button>`
-      : '';
-    const uploadBtn = !readonly
-      ? `<label class="btn small state-upload-btn">
+function renderCatalogCards(actions, tagText) {
+  return actions
+    .map(
+      (st) => `
+      <div class="skin-state-card catalog" data-animation="${escapeHtml(st.id)}">
+        <div class="state-preview">
+          <img class="state-preview-img" src="${escapeHtml(st.gif)}" alt="" />
+        </div>
+        <div class="state-info">
+          <div class="option-title">${escapeHtml(st.label)}</div>
+          <div class="option-desc">${escapeHtml(st.desc)}</div>
+        </div>
+        <span class="tag state-catalog-tag">${escapeHtml(tagText)}</span>
+      </div>
+    `,
+    )
+    .join('');
+}
+
+function stateCardHtml(st, { readonly, isBuiltin }) {
+  let preview = '';
+  let data = '';
+  if (isBuiltin) {
+    // 内置形象只读预览：展示打包的 GIF 动画（WebM 无法播放时的回退素材，同为本地资源）
+    const gifSrc = BUILTIN_SKIN.fallbackGifs?.[st.id] || BUILTIN_SKIN.assets?.[st.id];
+    preview = gifSrc
+      ? `<img class="state-preview-img" src="${escapeHtml(gifSrc)}" alt="" />`
+      : '<span class="state-preview-empty">无预览</span>';
+  } else {
+    data = editorImages[st.id] || '';
+    preview = data
+      ? `<img class="state-preview-img" src="${escapeHtml(data)}" alt="" />`
+      : '<span class="state-preview-empty">未上传</span>';
+  }
+  const clearBtn = !readonly && data
+    ? `<button class="btn small" type="button" data-state-clear="${st.id}">清除</button>`
+    : '';
+  const uploadBtn = !readonly
+    ? `<label class="btn small state-upload-btn">
            选择图片
            <input
              type="file"
@@ -310,19 +330,50 @@ function renderEditorStates() {
              hidden
            />
          </label>`
-      : '';
-    return `
+    : '';
+  const hooks = st.hooks && st.hooks.length
+    ? `<div class="state-hooks">${escapeHtml(formatHookSummary(st.hooks))}</div>`
+    : '';
+  return `
       <div class="skin-state-card${!readonly && data ? ' has-image' : ''}" data-state="${st.id}">
         <div class="state-preview">${preview}</div>
         <div class="state-info">
           <div class="option-title">${escapeHtml(st.label)}</div>
           <div class="option-desc">${escapeHtml(st.desc)}</div>
-          <div class="state-hooks">${escapeHtml(formatHookSummary(st.hooks))}</div>
+          ${hooks}
         </div>
         <div class="state-actions">${uploadBtn}${clearBtn}</div>
       </div>
     `;
-  }).join('');
+}
+
+function renderEditorStates() {
+  document.querySelectorAll('.skin-editor-tab').forEach((btn) => {
+    const active = btn.dataset.editorTab === editorTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  if (editorTab === 'play' || editorTab === 'action') {
+    const isPlay = editorTab === 'play';
+    const actions = isPlay ? SKIN_PLAY_ACTIONS : SKIN_ACTION_ANIMATIONS;
+    skinStateGridEl.innerHTML = `
+      <div class="state-section-divider">
+        <span>${isPlay ? '玩耍动画' : '动作动画'}（dsh-pet 内置素材，仅展示预览，不参与 OpenCode 状态机）</span>
+      </div>
+      ${renderCatalogCards(actions, '内置')}
+    `;
+    return;
+  }
+
+  const isBuiltin = editorSkinId === BUILTIN_SKIN_ID;
+  const readonly = editorReadonly || isBuiltin;
+  const mappedCards = OPENCODE_MATCHED_STATES.map((st) =>
+    stateCardHtml(st, { readonly, isBuiltin }),
+  ).join('');
+  const clientCards = CLIENT_RUNTIME_STATES.map((st) =>
+    stateCardHtml(st, { readonly, isBuiltin }),
+  ).join('');
   // OpenCode 其余状态只读列出：没有合适动作时不进入固定状态机，也不能上传自定义图片。
   const unmappedCards = OPENCODE_UNMAPPED_STATES.map(
     (st) => `
@@ -338,17 +389,19 @@ function renderEditorStates() {
     `,
   ).join('');
   skinStateGridEl.innerHTML = `
-    <div class="state-section-divider"><span>已匹配动作的 OpenCode 原生状态（${OPENCODE_MATCHED_STATES.length}）</span></div>
+    <div class="state-section-divider"><span>OpenCode 原生状态（${OPENCODE_MATCHED_STATES.length}）</span></div>
     ${mappedCards}
-    <div class="state-section-divider"><span>OpenCode 其他状态钩子（${OPENCODE_UNMAPPED_STATES.length} 个，暂未匹配动作）</span></div>
+    <div class="state-section-divider"><span>客户端连接状态（${CLIENT_RUNTIME_STATES.length}）</span></div>
+    ${clientCards}
+    <div class="state-section-divider"><span>Opencode hooks（未匹配动作的 OpenCode hook：${OPENCODE_UNMAPPED_STATES.length} 组，仅列出）</span></div>
     ${unmappedCards}
   `;
 }
-
 function openSkinEditor(skin, { readonly = false } = {}) {
   editorSkinId = skin?.id || null;
   editorReadonly = readonly;
   editorImages = { ...(skin?.images || {}) };
+  editorTab = 'opencode';
   skinEditorTitleEl.textContent = readonly
     ? `查看形象 · ${skin?.name || ''}`
     : skin ? '编辑宠物形象' : '新建自定义形象';
@@ -679,6 +732,15 @@ skinListEl.addEventListener('click', (e) => {
     const skin = customSkins.find((entry) => entry.id === btn.dataset.skinId);
     if (skin) openSkinEditor(skin);
   }
+});
+
+skinEditorEl.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-editor-tab]');
+  if (!tab) return;
+  const next = tab.dataset.editorTab;
+  if (!next || next === editorTab) return;
+  editorTab = next;
+  renderEditorStates();
 });
 
 skinStateGridEl.addEventListener('change', async (e) => {

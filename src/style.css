@@ -95,9 +95,6 @@ body {
   border-color: rgba(232, 121, 249, 0.65);
 }
 
-.status-bubble[data-behavior='busy'] {
-  border-color: rgba(245, 158, 11, 0.65);
-}
 
 .status-bubble[data-behavior='tool'] {
   border-color: rgba(59, 130, 246, 0.7);

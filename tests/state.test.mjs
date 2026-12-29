@@ -9,15 +9,22 @@ import {
   statusBubbleText,
   shortenText,
 } from '../src/state.js';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   BUILTIN_SKIN,
+  CLIENT_RUNTIME_STATES,
   OPENCODE_MATCHED_STATES,
   OPENCODE_UNMAPPED_STATES,
+  SKIN_ACTION_ANIMATIONS,
+  SKIN_PLAY_ACTIONS,
   SKIN_STATES,
   formatHookSummary,
   isSafeSkinImageDataUrl,
   skinImageForState,
 } from '../src/skins.js';
+
+const assetPath = (url) => fileURLToPath(new URL(`../src/${url.replace(/^\.\//, '')}`, import.meta.url));
 
 const conv = (status, title = '') => ({ status, title });
 
@@ -28,7 +35,7 @@ test('behaviorForState handles disconnected and empty states', () => {
   assert.equal(behaviorForState({ connected: true }), 'idle');
 });
 
-test('behaviorForState enforces priority error > busy > tool > waiting > working > idle', () => {
+test('behaviorForState enforces priority error > tool > waiting > working > idle', () => {
   const base = { connected: true };
   assert.equal(
     behaviorForState({
@@ -38,13 +45,14 @@ test('behaviorForState enforces priority error > busy > tool > waiting > working
     }),
     'error',
   );
+  // “忙碌”不是 OpenCode 原生状态，已从状态机删除；并发多个会话时按实际动作归类。
   assert.equal(
     behaviorForState({
       ...base,
       active_conversations: 3,
       conversations: [conv('tool_calling'), conv('waiting_input')],
     }),
-    'busy',
+    'tool',
   );
   assert.equal(
     behaviorForState({
@@ -113,14 +121,14 @@ test('behaviorForState selects finer activities with coding > terminal > researc
     }),
     'thinking',
   );
-  // 忙碌/错误仍优先于细分动作；细分动作优先于通用工具与等待
+  // 错误优先于细分动作；细分动作优先于通用工具与等待（并发会话不再聚合为“忙碌”）。
   assert.equal(
     behaviorForState({
       connected: true,
       active_conversations: 3,
       conversations: [{ status: 'running', activity: 'coding' }],
     }),
-    'busy',
+    'coding',
   );
   assert.equal(
     behaviorForState({
@@ -178,7 +186,6 @@ test('statusBubbleText reflects behavior and conversation titles', () => {
   assert.equal(statusBubbleText('disconnected', null), '未连接 OpenCode');
   assert.equal(statusBubbleText('error', state), '任务出错：修复构建');
   assert.equal(statusBubbleText('error', { ...state, conversations: [conv('error')] }), '任务出错了');
-  assert.equal(statusBubbleText('busy', state), '忙碌中 · 2 个任务同时进行');
   assert.equal(statusBubbleText('tool', state), '调用工具中');
   assert.equal(statusBubbleText('waiting', state), '等你回复');
   assert.equal(statusBubbleText('working', state), '工作中：写文档');
@@ -206,7 +213,7 @@ test('skinImageForState validates data URLs and falls back', () => {
     builtin: false,
     images: {
       working: 'javascript:alert(1)',
-      busy: gif,
+      tool: gif,
     },
   };
   assert.equal(skinImageForState(skin, 'working'), gif);
@@ -335,9 +342,17 @@ test('settings state catalog lists every OpenCode event hook and hides non-nativ
   assert.equal(new Set(unmappedIds).size, unmappedIds.length);
   assert.ok(mappedBehaviors.every((id) => Boolean(BEHAVIORS[id])));
   assert.ok(unmappedIds.every((id) => !BEHAVIORS[id]));
-  // busy / disconnected 是应用层聚合与连接降级行为，不属于 OpenCode 原生状态钩子，设置页不列出。
-  assert.ok(SKIN_STATES.some((state) => state.id === 'busy'));
+  // 状态机与设置里的状态图片严格同步：busy 已从状态机和设置中一并删除；
+  // disconnected 是必需的客户端连接降级状态，保留在状态机并在设置中单独分组供上传图片。
+  assert.ok(!SKIN_STATES.some((state) => state.id === 'busy'));
+  assert.ok(!Object.hasOwn(BEHAVIORS, 'busy'));
+  assert.equal(SKIN_STATES.length, 10);
+  assert.deepEqual(
+    SKIN_STATES.map((state) => state.id).sort(),
+    Object.keys(BEHAVIORS).sort(),
+  );
   assert.ok(SKIN_STATES.some((state) => state.id === 'disconnected'));
+  assert.deepEqual(CLIENT_RUNTIME_STATES.map((state) => state.id), ['disconnected']);
   assert.ok(!mappedBehaviors.includes('busy'));
   assert.ok(!mappedBehaviors.includes('disconnected'));
 
@@ -370,11 +385,30 @@ test('settings state catalog lists every OpenCode event hook and hides non-nativ
   }
 });
 
-test('built-in busy uses working animation and working uses busy tapping animation', () => {
-  assert.match(BUILTIN_SKIN.assets.busy, /\/working\.webm$/);
-  assert.match(BUILTIN_SKIN.assets.working, /\/busy\.webm$/);
-  assert.match(BUILTIN_SKIN.fallbackGifs.busy, /\/working\.gif$/);
-  assert.match(BUILTIN_SKIN.fallbackGifs.working, /\/busy\.gif$/);
+test('built-in state animations and play/action catalogs are complete', () => {
+  // working 使用忙碌点按动画；busy 已从状态机与素材映射中删除。
+  assert.match(BUILTIN_SKIN.assets.working, /\/working\.webm$/);
+  assert.match(BUILTIN_SKIN.fallbackGifs.working, /\/working\.gif$/);
+  assert.ok(!Object.hasOwn(BUILTIN_SKIN.assets, 'busy'));
+  assert.ok(!Object.hasOwn(BUILTIN_SKIN.fallbackGifs, 'busy'));
+  for (const state of SKIN_STATES) {
+    assert.ok(existsSync(assetPath(BUILTIN_SKIN.assets[state.id])), `missing state webm ${state.id}`);
+    assert.ok(
+      existsSync(assetPath(BUILTIN_SKIN.fallbackGifs[state.id])),
+      `missing state gif ${state.id}`,
+    );
+  }
+  const catalogIds = [...SKIN_PLAY_ACTIONS, ...SKIN_ACTION_ANIMATIONS].map((item) => item.id);
+  assert.equal(new Set(catalogIds).size, catalogIds.length);
+  assert.ok(SKIN_PLAY_ACTIONS.length > 0);
+  assert.ok(SKIN_ACTION_ANIMATIONS.length > 0);
+  for (const item of [...SKIN_PLAY_ACTIONS, ...SKIN_ACTION_ANIMATIONS]) {
+    assert.ok(!Object.hasOwn(BEHAVIORS, item.id));
+    assert.ok(existsSync(assetPath(item.webm)), `missing catalog webm ${item.id}`);
+    assert.ok(existsSync(assetPath(item.gif)), `missing catalog gif ${item.id}`);
+  }
+  // 拧魔方从 working 状态移入玩耍动画。
+  assert.ok(SKIN_PLAY_ACTIONS.some((item) => item.id === 'play-mofang'));
 });
 
 test('formatHookSummary collapses nested event families only', () => {

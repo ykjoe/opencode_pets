@@ -1,11 +1,12 @@
-// 宠物形象定义：动作状态机固定为 11 个大状态，内置 DeepSeek 形象与自定义形象共用同一套动作状态。
-// 设置页只按 OpenCode v2 原生事件契约列出状态钩子；没有合适动作的只展示、不匹配。
+// 宠物形象定义：动作状态机固定为 10 个状态（9 个 OpenCode 原生状态 + 1 个客户端连接降级状态），
+// 内置 DeepSeek 形象与自定义形象共用同一套状态图片映射；设置页状态卡片与状态机保持一一对应。
+// OpenCode v2 原生事件契约里的其余 hooks 只在设置页“Opencode hooks”中列出，不进入状态机。
 
 export const BUILTIN_SKIN_ID = 'deepseek';
 
-// 已匹配动作的状态列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）。
+// 固定状态机列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）。
 // hooks 仅用于设置页展示该动作对应的 OpenCode 原生事件来源，不参与运行时状态判断；
-// 设置页只展示 nativeHook !== false 的状态（OPENCODE_MATCHED_STATES）。
+// nativeHook === false 的连接降级状态单独归入 CLIENT_RUNTIME_STATES，同样提供预览/上传以保持同步。
 export const SKIN_STATES = [
   {
     id: 'idle',
@@ -65,14 +66,6 @@ export const SKIN_STATES = [
     hooks: ['session.tool.called: read/grep/glob/web'],
   },
   {
-    // 多会话并发聚合是应用层行为，不是 OpenCode 原生状态钩子：仅保留运行时动作，不在设置状态目录中列出。
-    id: 'busy',
-    label: '忙碌',
-    desc: '同时有 3 个及以上活跃对话',
-    nativeHook: false,
-    hooks: [],
-  },
-  {
     id: 'tool',
     label: '调用工具中',
     desc: '有对话正在调用其他工具（具体工具名会优先分流到写代码 / 执行命令 / 查资料 / 等你回复）',
@@ -98,17 +91,105 @@ export const SKIN_STATES = [
     hooks: ['session.execution.failed', 'session.step.failed'],
   },
   {
-    // 连接失败是客户端降级行为，不是 OpenCode 原生状态钩子：仅保留运行时动作，不在设置状态目录中列出。
+    // 连接失败是客户端降级行为，不是 OpenCode 原生 hook；仍属于状态机，因此设置里保留对应图片槽位。
     id: 'disconnected',
     label: '找不到 OpenCode',
-    desc: '无法连接或尚未连接服务器',
+    desc: '无法连接或尚未连接服务器（客户端连接降级状态，不是 OpenCode 原生 hook）',
     nativeHook: false,
     hooks: [],
   },
 ];
 
-// 设置页展示的“已匹配动作”列表：剔除应用层聚合/连接降级等非 OpenCode 原生钩子状态。
+// 设置页“OpenCode 状态”分组：有原生事件来源的状态机状态与客户端连接降级状态。
 export const OPENCODE_MATCHED_STATES = SKIN_STATES.filter((state) => state.nativeHook !== false);
+export const CLIENT_RUNTIME_STATES = SKIN_STATES.filter((state) => state.nativeHook === false);
+
+// 内置形象使用的 dsh-pet 玩耍动画池（可在设置页“宠物形象 → 玩耍”中预览）。
+// 这些是内置形象的表现素材，不参与 OpenCode 状态机，也不占用自定义形象的状态图片槽位。
+export const SKIN_PLAY_ACTIONS = [
+  {
+    id: 'play-mofang',
+    label: '原地专心玩魔方',
+    desc: '空闲时安静地拧魔方',
+    webm: './assets/skins/deepseek/play-mofang.webm',
+    gif: './assets/skins/deepseek/play-mofang.gif',
+  },
+  {
+    id: 'play-sanqiu',
+    label: '三球抛接',
+    desc: '抛接三个小球',
+    webm: './assets/skins/deepseek/play-sanqiu.webm',
+    gif: './assets/skins/deepseek/play-sanqiu.gif',
+  },
+  {
+    id: 'play-wuziqi',
+    label: '下五子棋',
+    desc: '独自研究五子棋',
+    webm: './assets/skins/deepseek/play-wuziqi.webm',
+    gif: './assets/skins/deepseek/play-wuziqi.gif',
+  },
+  {
+    id: 'play-lumao',
+    label: '撸猫',
+    desc: '摸摸身边的小猫',
+    webm: './assets/skins/deepseek/play-lumao.webm',
+    gif: './assets/skins/deepseek/play-lumao.gif',
+  },
+  {
+    id: 'play-dangqiuqian',
+    label: '荡秋千',
+    desc: '悠闲地荡秋千',
+    webm: './assets/skins/deepseek/play-dangqiuqian.webm',
+    gif: './assets/skins/deepseek/play-dangqiuqian.gif',
+  },
+];
+
+// 内置形象使用的 dsh-pet 动作动画池（可在设置页“宠物形象 → 动作”中预览）。
+// 包含移动、转向、拖拽与点击回应等互动动作，同样不属于 OpenCode 状态机。
+export const SKIN_ACTION_ANIMATIONS = [
+  {
+    id: 'action-pangxie',
+    label: '螃蟹走路',
+    desc: '横向移动动作',
+    webm: './assets/skins/deepseek/action-pangxie.webm',
+    gif: './assets/skins/deepseek/action-pangxie.gif',
+  },
+  {
+    id: 'action-piaofu',
+    label: '原地漂浮踏步',
+    desc: '小范围漂浮移动动作',
+    webm: './assets/skins/deepseek/action-piaofu.webm',
+    gif: './assets/skins/deepseek/action-piaofu.gif',
+  },
+  {
+    id: 'action-benpao',
+    label: '原地左转奔跑',
+    desc: '转身奔跑移动动作',
+    webm: './assets/skins/deepseek/action-benpao.webm',
+    gif: './assets/skins/deepseek/action-benpao.gif',
+  },
+  {
+    id: 'action-dongzhang',
+    label: '东张西望',
+    desc: '转向时左右张望',
+    webm: './assets/skins/deepseek/action-dongzhang.webm',
+    gif: './assets/skins/deepseek/action-dongzhang.gif',
+  },
+  {
+    id: 'action-drag',
+    label: '被鼠标拖拽悬空反馈',
+    desc: '被拖拽时悬空挣扎',
+    webm: './assets/skins/deepseek/action-drag.webm',
+    gif: './assets/skins/deepseek/action-drag.gif',
+  },
+  {
+    id: 'action-wave',
+    label: '点击回应-元气挥手',
+    desc: '被点击时元气挥手回应',
+    webm: './assets/skins/deepseek/action-wave.webm',
+    gif: './assets/skins/deepseek/action-wave.gif',
+  },
+];
 
 // OpenCode v2 事件契约中当前没有合适动作可以匹配的状态。
 // 它们只在设置页列出（其中部分事件会触发状态刷新），不改变固定动作状态机，也不允许为自定义形象上传图片。
@@ -332,13 +413,12 @@ export const BUILTIN_SKIN = {
   preview: './assets/skins/deepseek/preview.png',
   assets: {
     idle: './assets/skins/deepseek/idle.webm',
-    // “工作中”使用忙碌点按动画；“忙碌”复用原工作动画（拧魔方），避免工作中看起来像在玩耍。
-    working: './assets/skins/deepseek/busy.webm',
+    // “工作中”使用忙碌点按动画（原 busy 素材已改名为 working）。
+    working: './assets/skins/deepseek/working.webm',
     thinking: './assets/skins/deepseek/thinking.webm',
     coding: './assets/skins/deepseek/coding.webm',
     terminal: './assets/skins/deepseek/terminal.webm',
     researching: './assets/skins/deepseek/researching.webm',
-    busy: './assets/skins/deepseek/working.webm',
     tool: './assets/skins/deepseek/tool.webm',
     waiting: './assets/skins/deepseek/waiting.webm',
     error: './assets/skins/deepseek/error.webm',
@@ -347,12 +427,11 @@ export const BUILTIN_SKIN = {
   // WebM 无法播放时的 GIF 动画回退（例如部分 Linux WebKitGTK 环境缺少 VP9 解码器）
   fallbackGifs: {
     idle: './assets/skins/deepseek/idle.gif',
-    working: './assets/skins/deepseek/busy.gif',
+    working: './assets/skins/deepseek/working.gif',
     thinking: './assets/skins/deepseek/thinking.gif',
     coding: './assets/skins/deepseek/coding.gif',
     terminal: './assets/skins/deepseek/terminal.gif',
     researching: './assets/skins/deepseek/researching.gif',
-    busy: './assets/skins/deepseek/working.gif',
     tool: './assets/skins/deepseek/tool.gif',
     waiting: './assets/skins/deepseek/waiting.gif',
     error: './assets/skins/deepseek/error.gif',

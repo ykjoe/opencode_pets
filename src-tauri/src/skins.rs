@@ -1,6 +1,6 @@
 //! 自定义宠物形象存储。
 //!
-//! 状态机固定为 [`SKIN_STATES`] 中的 11 个大状态；每套自定义形象为每个状态保存一张
+//! 状态机固定为 [`SKIN_STATES`] 中的 10 个状态；每套自定义形象为每个状态保存一张
 //! 图片（以 data URL 形式存取），未提供的状态由前端回退到空闲形象。内置的
 //! DeepSeek 形象打包在前端资源里，不写入本文件。
 //!
@@ -16,15 +16,14 @@ use std::path::PathBuf;
 /// 内置 DeepSeek 形象的固定 ID。
 pub const BUILTIN_SKIN_ID: &str = "deepseek";
 
-/// 固定状态机的状态 ID（顺序与前端状态列表一致）。
-pub const SKIN_STATES: [&str; 11] = [
+/// 固定状态机的状态 ID（顺序与前端状态列表一致，与设置页的状态图片一一对应）。
+pub const SKIN_STATES: [&str; 10] = [
     "idle",
     "working",
     "thinking",
     "coding",
     "terminal",
     "researching",
-    "busy",
     "tool",
     "waiting",
     "error",
@@ -292,6 +291,15 @@ mod tests {
         let skin = normalize_skin(sample_skin(), &[]).unwrap();
         assert_eq!(skin.name, "我的形象");
         assert!(skin.id.starts_with("custom-"));
+    }
+
+    #[test]
+    fn busy_is_not_a_valid_state() {
+        let mut skin = sample_skin();
+        skin.images
+            .insert("busy".to_string(), "data:image/png;base64,AAAA".to_string());
+        assert!(normalize_skin(skin, &[]).is_err());
+        assert!(!SKIN_STATES.contains(&"busy"));
     }
 
     #[test]

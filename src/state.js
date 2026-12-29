@@ -5,7 +5,6 @@
 export const BEHAVIORS = {
   disconnected: { text: '找不到 OpenCode' },
   error: { text: '出错了！' },
-  busy: { text: '好忙呀…' },
   coding: { text: '写代码中' },
   terminal: { text: '执行命令中' },
   researching: { text: '查资料中' },
@@ -30,7 +29,6 @@ export function behaviorForState(state) {
   const active = state.active_conversations || 0;
 
   if (conversations.some((c) => c && c.status === 'error')) return 'error';
-  if (active >= 3) return 'busy';
   for (const activity of ACTIVITY_PRIORITY) {
     if (conversations.some((c) => c && c.activity === activity)) return activity;
   }
@@ -63,8 +61,6 @@ export function statusBubbleText(behavior, state) {
       const title = conversationTitleWithStatus(state, ['error']);
       return title ? `任务出错：${title}` : '任务出错了';
     }
-    case 'busy':
-      return `忙碌中 · ${active} 个任务同时进行`;
     case 'coding':
     case 'terminal':
     case 'researching':
