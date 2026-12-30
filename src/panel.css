@@ -666,11 +666,16 @@ body.panel-body {
   margin-left: auto;
 }
 
+/* 分类标签页吸顶：弹窗内容上下滚动时“玩耍 / 动作 / OpenCode 状态”始终显示在最上方 */
 .skin-editor-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   gap: 6px;
-  margin: 12px 0 4px;
-  padding-bottom: 8px;
+  margin: 4px -16px 0;
+  padding: 10px 16px 8px;
+  background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
 
@@ -821,6 +826,26 @@ body.panel-body {
   text-align: center;
 }
 
+/* 素材鸣谢：固定在形象编辑弹窗内容最底部 */
+.skin-editor-credit {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.skin-editor-credit a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+.skin-editor-credit a:hover {
+  border-bottom-color: var(--accent);
+}
+
 /* ---------- 宠物显示设置控件 ---------- */
 
 .range-control {
@@ -840,7 +865,7 @@ body.panel-body {
 }
 
 .range-value {
-  width: 46px;
+  width: 56px;
   flex: none;
   text-align: right;
   font-size: 12px;

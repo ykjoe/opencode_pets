@@ -1,10 +1,14 @@
 // 纯状态逻辑：从 OpenCode 状态推导宠物行为与气泡文案，并提供可测试的刷新调度器。
 // 这里不依赖 DOM / Tauri，方便用 node --test 直接覆盖状态机与并发刷新顺序。
 
-// 互斥大状态：立绘动作完全由内置 WebM/GIF 动画表达，状态颜色只用于上方气泡边缘
+// 互斥大状态：立绘动作完全由内置 WebM/GIF 动画表达，状态颜色只用于上方气泡边缘。
+// drag / wave 是客户端高优先级交互状态（拖拽 / 点击回应），不属于 OpenCode 原生 hook，
+// 但同样参与互斥状态机：触发后立刻打断当前动作，并按各自退出条件恢复 OpenCode 状态。
 export const BEHAVIORS = {
   disconnected: { text: '找不到 OpenCode' },
   error: { text: '出错了！' },
+  drag: { text: '被拖拽中' },
+  wave: { text: '点击回应' },
   coding: { text: '写代码中' },
   terminal: { text: '执行命令中' },
   researching: { text: '查资料中' },
@@ -18,11 +22,22 @@ export const BEHAVIORS = {
 // 活跃会话的细分动作优先级：具体工具动作优先于纯思考，多个会话同时活跃时取最能说明当前工作的那个
 export const ACTIVITY_PRIORITY = ['coding', 'terminal', 'researching', 'thinking'];
 
+// 高优先级交互状态优先级：drag > wave，二者都优先于全部 OpenCode 状态；
+// 拖拽进行中可以打断点击回应，反向不行（拖拽时无法点击）。
+export const INTERACTION_PRIORITY = ['drag', 'wave'];
+
+function isInteraction(value) {
+  return typeof value === 'string' && INTERACTION_PRIORITY.includes(value);
+}
+
 function conversationWithActivity(state, activity) {
   return (state?.conversations || []).find((c) => c && c.activity === activity);
 }
 
-export function behaviorForState(state) {
+// interaction：当前生效的高优先级交互状态（'drag' | 'wave' | null）。
+// 传入有效交互状态时直接返回它（高优先级打断），否则按 OpenCode 状态推导。
+export function behaviorForState(state, interaction = null) {
+  if (isInteraction(interaction)) return interaction;
   if (!state || !state.connected) return 'disconnected';
 
   const conversations = state.conversations || [];
@@ -54,6 +69,9 @@ function conversationTitleWithStatus(state, statuses) {
 }
 
 export function statusBubbleText(behavior, state) {
+  // 高优先级交互状态的气泡文案与 OpenCode 状态无关
+  if (behavior === 'drag') return '被拖拽中';
+  if (behavior === 'wave') return '点击回应';
   if (behavior === 'disconnected' || !state || !state.connected) return '未连接 OpenCode';
   const active = state.active_conversations || 0;
   switch (behavior) {

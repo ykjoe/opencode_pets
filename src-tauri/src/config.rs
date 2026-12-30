@@ -191,6 +191,12 @@ pub struct AppConfig {
         deserialize_with = "deserialize_f64"
     )]
     pub pet_hover_font_size: f64,
+    /// 空闲自动播放玩耍动画的间隔（秒，10–3600，默认 300）；仅内置形象生效。
+    #[serde(
+        default = "default_pet_idle_play_secs",
+        deserialize_with = "deserialize_f64"
+    )]
+    pub pet_idle_play_secs: f64,
 }
 
 fn default_skin_id() -> String {
@@ -209,6 +215,10 @@ fn default_pet_hover_font_size() -> f64 {
     crate::pet_layout::DEFAULT_PET_FONT_SIZE
 }
 
+fn default_pet_idle_play_secs() -> f64 {
+    crate::pet_layout::DEFAULT_IDLE_PLAY_SECS
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -224,6 +234,7 @@ impl Default for AppConfig {
             pet_show_hover: true,
             pet_bubble_font_size: default_pet_bubble_font_size(),
             pet_hover_font_size: default_pet_hover_font_size(),
+            pet_idle_play_secs: default_pet_idle_play_secs(),
         }
     }
 }
@@ -329,6 +340,8 @@ pub fn normalize_config(mut config: AppConfig) -> Result<AppConfig, String> {
         crate::pet_layout::normalize_pet_font_size(config.pet_bubble_font_size);
     config.pet_hover_font_size =
         crate::pet_layout::normalize_pet_font_size(config.pet_hover_font_size);
+    config.pet_idle_play_secs =
+        crate::pet_layout::normalize_idle_play_secs(config.pet_idle_play_secs);
     config.servers = servers;
     Ok(config)
 }
@@ -446,6 +459,7 @@ mod tests {
         assert!(cfg.pet_show_hover);
         assert_eq!(cfg.pet_bubble_font_size, 12.0);
         assert_eq!(cfg.pet_hover_font_size, 12.0);
+        assert_eq!(cfg.pet_idle_play_secs, 300.0);
     }
 
     #[test]
@@ -482,6 +496,30 @@ mod tests {
     }
 
     #[test]
+    fn normalize_clamps_idle_play_secs() {
+        let cfg = AppConfig {
+            pet_idle_play_secs: 5.0,
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_idle_play_secs, 10.0);
+
+        let cfg = AppConfig {
+            pet_idle_play_secs: 99_999.0,
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_idle_play_secs, 3600.0);
+
+        let cfg = AppConfig {
+            pet_idle_play_secs: f64::NAN,
+            ..AppConfig::default()
+        };
+        let normalized = normalize_config(cfg).unwrap();
+        assert_eq!(normalized.pet_idle_play_secs, 300.0);
+    }
+
+    #[test]
     fn normalize_trims_opencode_executable_paths() {
         let cfg = AppConfig {
             opencode_desktop_path: "  /opt/opencode-desktop  ".to_string(),
@@ -509,7 +547,8 @@ mod tests {
                 "pet_scale": "large",
                 "pet_show_bubble": 0,
                 "pet_hover_font_size": "16",
-                "pet_bubble_font_size": "not-a-number"
+                "pet_bubble_font_size": "not-a-number",
+                "pet_idle_play_secs": "oops"
             }"#,
         )
         .unwrap();

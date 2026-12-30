@@ -30,6 +30,8 @@ const petBubbleFontEl = document.getElementById('opt-pet-bubble-font');
 const petBubbleFontValueEl = document.getElementById('pet-bubble-font-value');
 const petHoverFontEl = document.getElementById('opt-pet-hover-font');
 const petHoverFontValueEl = document.getElementById('pet-hover-font-value');
+const idlePlaySecsEl = document.getElementById('opt-idle-play-secs');
+const idlePlaySecsValueEl = document.getElementById('idle-play-secs-value');
 const petBubbleEl = document.getElementById('opt-pet-bubble');
 const petHoverEl = document.getElementById('opt-pet-hover');
 const themeEl = document.getElementById('opt-theme');
@@ -68,6 +70,7 @@ let state = {
   pet_show_hover: true,
   pet_bubble_font_size: 12,
   pet_hover_font_size: 12,
+  pet_idle_play_secs: 300,
 };
 
 // 用户自定义形象列表（来自后端 skins.json）
@@ -117,6 +120,22 @@ function normalizeFontSize(value) {
   return Math.round(Math.min(28, Math.max(8, size)));
 }
 
+// 空闲玩耍间隔（秒）：10–3600，默认 300，与后端 normalize 规则一致
+function normalizeIdlePlaySecs(value) {
+  const secs = Number(value);
+  if (!Number.isFinite(secs)) return 300;
+  return Math.round(Math.min(3600, Math.max(10, secs)));
+}
+
+function formatIdlePlaySecs(secs) {
+  return `${Math.round(secs)}s`;
+}
+
+// 高优先级动作在名称后展示 *（设置页约定：* = 会打断当前动作的高优先级动作）
+function actionLabel(item) {
+  return `${item.label}${item.highPriority ? '*' : ''}`;
+}
+
 // 把 state 中的显示配置同步到各个控件（加载、保存成功、菜单切换置顶后调用）
 function syncDisplayControls() {
   const scale = Number(state.pet_scale) || 1;
@@ -130,6 +149,9 @@ function syncDisplayControls() {
   petHoverFontValueEl.textContent = `${hoverFont}px`;
   petBubbleEl.checked = state.pet_show_bubble !== false;
   petHoverEl.checked = state.pet_show_hover !== false;
+  const idleSecs = normalizeIdlePlaySecs(state.pet_idle_play_secs);
+  idlePlaySecsEl.value = String(idleSecs);
+  idlePlaySecsValueEl.textContent = formatIdlePlaySecs(idleSecs);
   alwaysOnTopEl.checked = Boolean(state.always_on_top);
   alwaysOnTopAppearanceEl.checked = Boolean(state.always_on_top);
 }
@@ -292,7 +314,7 @@ function renderCatalogCards(actions, tagText) {
           <img class="state-preview-img" src="${escapeHtml(st.gif)}" alt="" />
         </div>
         <div class="state-info">
-          <div class="option-title">${escapeHtml(st.label)}</div>
+          <div class="option-title">${escapeHtml(actionLabel(st))}</div>
           <div class="option-desc">${escapeHtml(st.desc)}</div>
         </div>
         <span class="tag state-catalog-tag">${escapeHtml(tagText)}</span>
@@ -338,7 +360,7 @@ function stateCardHtml(st, { readonly, isBuiltin }) {
       <div class="skin-state-card${!readonly && data ? ' has-image' : ''}" data-state="${st.id}">
         <div class="state-preview">${preview}</div>
         <div class="state-info">
-          <div class="option-title">${escapeHtml(st.label)}</div>
+          <div class="option-title">${escapeHtml(actionLabel(st))}</div>
           <div class="option-desc">${escapeHtml(st.desc)}</div>
           ${hooks}
         </div>
@@ -359,7 +381,7 @@ function renderEditorStates() {
     const actions = isPlay ? SKIN_PLAY_ACTIONS : SKIN_ACTION_ANIMATIONS;
     skinStateGridEl.innerHTML = `
       <div class="state-section-divider">
-        <span>${isPlay ? '玩耍动画' : '动作动画'}（dsh-pet 内置素材，仅展示预览，不参与 OpenCode 状态机）</span>
+        <span>${isPlay ? '玩耍动画' : '动作动画'}</span>
       </div>
       ${renderCatalogCards(actions, '内置')}
     `;
@@ -371,7 +393,12 @@ function renderEditorStates() {
   const mappedCards = OPENCODE_MATCHED_STATES.map((st) =>
     stateCardHtml(st, { readonly, isBuiltin }),
   ).join('');
-  const clientCards = CLIENT_RUNTIME_STATES.map((st) =>
+  const interactionStates = CLIENT_RUNTIME_STATES.filter((st) => st.kind === 'interaction');
+  const connectionStates = CLIENT_RUNTIME_STATES.filter((st) => st.kind !== 'interaction');
+  const interactionCards = interactionStates.map((st) =>
+    stateCardHtml(st, { readonly, isBuiltin }),
+  ).join('');
+  const connectionCards = connectionStates.map((st) =>
     stateCardHtml(st, { readonly, isBuiltin }),
   ).join('');
   // OpenCode 其余状态只读列出：没有合适动作时不进入固定状态机，也不能上传自定义图片。
@@ -391,8 +418,10 @@ function renderEditorStates() {
   skinStateGridEl.innerHTML = `
     <div class="state-section-divider"><span>OpenCode 原生状态（${OPENCODE_MATCHED_STATES.length}）</span></div>
     ${mappedCards}
-    <div class="state-section-divider"><span>客户端连接状态（${CLIENT_RUNTIME_STATES.length}）</span></div>
-    ${clientCards}
+    <div class="state-section-divider"><span>客户端交互状态（高优先级 *，${interactionStates.length}）</span></div>
+    ${interactionCards}
+    <div class="state-section-divider"><span>客户端连接状态（${connectionStates.length}）</span></div>
+    ${connectionCards}
     <div class="state-section-divider"><span>Opencode hooks（未匹配动作的 OpenCode hook：${OPENCODE_UNMAPPED_STATES.length} 组，仅列出）</span></div>
     ${unmappedCards}
   `;
@@ -537,6 +566,7 @@ async function load() {
       pet_show_hover: cfg?.pet_show_hover !== false,
       pet_bubble_font_size: normalizeFontSize(cfg?.pet_bubble_font_size),
       pet_hover_font_size: normalizeFontSize(cfg?.pet_hover_font_size),
+      pet_idle_play_secs: normalizeIdlePlaySecs(cfg?.pet_idle_play_secs),
     };
     applyTheme(state.theme);
     syncDisplayControls();
@@ -658,6 +688,13 @@ petHoverFontEl.addEventListener('input', () => {
   state.pet_hover_font_size = value;
   petHoverFontValueEl.textContent = `${value}px`;
   setStatus('悬停信息弹窗字号预览（保存设置后生效）', '');
+});
+
+idlePlaySecsEl.addEventListener('input', () => {
+  const value = normalizeIdlePlaySecs(idlePlaySecsEl.value);
+  state.pet_idle_play_secs = value;
+  idlePlaySecsValueEl.textContent = formatIdlePlaySecs(value);
+  setStatus('空闲玩耍间隔预览（保存设置后生效）', '');
 });
 
 petBubbleEl.addEventListener('change', () => {
@@ -817,6 +854,17 @@ skinEditorDeleteBtn.addEventListener('click', async () => {
   }
 });
 
+// 鸣谢链接：通过后端在系统浏览器打开，避免设置窗口自身导航到外部页面
+const creditLinkEl = document.querySelector('.skin-editor-credit a[data-external-link]');
+if (creditLinkEl) {
+  creditLinkEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    invoke('pet_open_url', { url: creditLinkEl.href }).catch((err) => {
+      setStatus(`打开链接失败：${err}`, 'err');
+    });
+  });
+}
+
 skinEditorCancelBtn.addEventListener('click', closeSkinEditor);
 skinEditorCloseBtn.addEventListener('click', closeSkinEditor);
 skinEditorEl.addEventListener('mousedown', (e) => {
@@ -848,6 +896,7 @@ saveBtn.addEventListener('click', async () => {
       pet_show_hover: Boolean(state.pet_show_hover),
       pet_bubble_font_size: normalizeFontSize(state.pet_bubble_font_size),
       pet_hover_font_size: normalizeFontSize(state.pet_hover_font_size),
+      pet_idle_play_secs: normalizeIdlePlaySecs(state.pet_idle_play_secs),
     };
     const saved = await invoke('monitor_save_config', { config: payload });
     state = {
@@ -863,6 +912,7 @@ saveBtn.addEventListener('click', async () => {
       pet_show_hover: saved?.pet_show_hover !== false,
       pet_bubble_font_size: normalizeFontSize(saved?.pet_bubble_font_size),
       pet_hover_font_size: normalizeFontSize(saved?.pet_hover_font_size),
+      pet_idle_play_secs: normalizeIdlePlaySecs(saved?.pet_idle_play_secs),
     };
     syncDisplayControls();
     themeEl.value = state.theme;

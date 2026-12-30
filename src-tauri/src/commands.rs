@@ -4,8 +4,9 @@ use crate::skins::CustomSkin;
 use opencode_monitor::auth::{load_password, service_config_path};
 use opencode_monitor::{MonitorClient, ServerEvent, discover_server};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow, command};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, command};
 
 /// SSE 订阅代数：每次重新订阅递增，旧后台线程检测到代数变化后不再发送事件。
 static SSE_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -411,10 +412,63 @@ pub fn pet_menu_action(app: AppHandle, action: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 开始拖拽宠物窗口。
+/// 拖拽起点（窗口物理坐标）：由 `pet_drag_begin` 记录、`pet_drag_end` 清除。
+///
+/// 前端改用 Pointer Events + `set_position` 跟随光标移动窗口，而不是 OS 原生拖拽循环，
+/// 这样 webview 始终能收到 `pointerup`，宠物可以在拖拽结束后准确退出“悬空反馈”状态。
+fn drag_origin() -> &'static Mutex<Option<(i32, i32)>> {
+    static ORIGIN: std::sync::OnceLock<Mutex<Option<(i32, i32)>>> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(|| Mutex::new(None))
+}
+
+/// 记录拖拽起点：宠物前端在指针移动达到阈值后调用，后续 `pet_drag_move` 以此为基准。
 #[command]
-pub fn pet_start_dragging(window: WebviewWindow) -> Result<(), String> {
-    window.start_dragging().map_err(|e| e.to_string())
+pub fn pet_drag_begin(window: WebviewWindow) -> Result<(), String> {
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    *drag_origin()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((pos.x, pos.y));
+    Ok(())
+}
+
+/// 按前端累计位移移动宠物窗口（CSS 像素 × 缩放 = 物理像素），并夹进目标显示器工作区。
+///
+/// 目标位置 = 起点 + 累计位移（绝对定位而非增量），乱序或重发的 IPC 调用也能收敛到一致状态；
+/// 同一时刻前端只允许一个 `pet_drag_move` 在途，多余的位移会在完成后补发。
+#[command]
+pub fn pet_drag_move(
+    window: WebviewWindow,
+    dx: Option<f64>,
+    dy: Option<f64>,
+    dpr: Option<f64>,
+) -> Result<(), String> {
+    let origin = drag_origin()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .ok_or_else(|| "拖拽尚未开始".to_string())?;
+    let scale = dpr
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .or_else(|| window.scale_factor().ok())
+        .unwrap_or(1.0);
+    let dx = dx.unwrap_or(0.0);
+    let dy = dy.unwrap_or(0.0);
+    let (x, y) = crate::pet_layout::clamp_window_position(
+        &window,
+        origin.0 as f64 + dx * scale,
+        origin.1 as f64 + dy * scale,
+    );
+    window
+        .set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+        .map_err(|e| e.to_string())
+}
+
+/// 结束拖拽并清理起点记录。
+#[command]
+pub fn pet_drag_end() -> Result<(), String> {
+    *drag_origin()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    Ok(())
 }
 
 /// 隐藏宠物窗口（可通过系统托盘重新显示）。
@@ -441,6 +495,33 @@ pub fn pet_open_settings(app: AppHandle) -> Result<(), String> {
 #[command]
 pub fn pet_open_logs(app: AppHandle) -> Result<(), String> {
     open_logs_window(&app)
+}
+
+/// 在系统默认浏览器中打开 https 链接（目前仅用于设置页的素材鸣谢链接）。
+///
+/// 只接受合法的 https URL（字符白名单 + 长度限制），避免把任意内容交给 shell。
+#[command]
+pub fn pet_open_url(url: String) -> Result<(), String> {
+    let url = url.trim().to_string();
+    let is_allowed = url.len() <= 2048
+        && url.starts_with("https://")
+        && url
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c));
+    if !is_allowed {
+        return Err("仅支持打开合法的 https 链接".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
+    spawned
+        .map(|_| ())
+        .map_err(|e| format!("打开链接失败: {e}"))
 }
 
 /// 打开 OpenCode：优先启动 OpenCode Desktop，失败时打开终端窗口运行 OpenCode CLI。

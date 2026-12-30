@@ -109,6 +109,14 @@ body {
   color: #fecaca;
 }
 
+.status-bubble[data-behavior='drag'] {
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.status-bubble[data-behavior='wave'] {
+  border-color: rgba(250, 204, 21, 0.7);
+}
+
 /* 临时提示气泡：显示时覆盖在同一位置，几秒后恢复显示任务状态气泡 */
 .pet-bubble {
   position: absolute;
@@ -149,15 +157,10 @@ body {
   align-items: center;
   justify-content: center;
   cursor: grab;
-  transition: transform 0.15s ease;
 }
 
 .pet:active {
   cursor: grabbing;
-}
-
-.pet.poked {
-  transform: scale(0.9, 0.86);
 }
 
 .pet-shadow {

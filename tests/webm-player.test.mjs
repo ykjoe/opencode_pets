@@ -148,6 +148,40 @@ test('WebmPlayer advances frames, loops via ticks, and stops', async () => {
   assert.equal(state.draws.length, drawsAfterStop, 'ticks after stop must not draw');
 });
 
+test('WebmPlayer loop:false plays once and invokes onCycleEnd once', async () => {
+  const { canvas, state } = makeFakeCanvas();
+  const player = new WebmPlayer({
+    canvas,
+    loader: async () => idleAnim,
+  });
+
+  let cycles = 0;
+  await player.play('idle.webm', {
+    loop: false,
+    onCycleEnd: () => {
+      cycles += 1;
+    },
+  });
+
+  const totalTicks = Math.ceil(idleAnim.packets.length * 1.3) + 10;
+  for (let i = 0; i < totalTicks; i += 1) {
+    const now = 10_000 + Math.round(i * idleAnim.frameMs);
+    player.tick(now);
+    await settle(1);
+    player.tick(now + 1);
+  }
+  assert.equal(cycles, 1, 'onCycleEnd should fire exactly once');
+
+  const drawsAfterFinish = state.draws.length;
+  for (let i = 0; i < 20; i += 1) {
+    player.tick(1_000_000 + i * 100);
+    await settle(1);
+  }
+  assert.equal(cycles, 1, 'loop:false must not restart after finishing');
+  assert.equal(state.draws.length, drawsAfterFinish, 'no frames should draw after finishing');
+  player.stop();
+});
+
 test('WebmPlayer surfaces load failures and ignores superseded loads', async () => {
   const { canvas, state } = makeFakeCanvas();
   const failing = new WebmPlayer({

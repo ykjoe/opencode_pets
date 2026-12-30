@@ -217,6 +217,8 @@ export function frameToRgba(frame, crop = WEBM_CROP) {
 
 // WebmPlayer：按时间戳驱动、可循环的单动画播放器。
 // 用法：await player.play(url)；之后在外部 tick 事件中调用 player.tick()。
+// 可选 play(url, { loop, onCycleEnd })：loop = false 时只播放一遍；
+// onCycleEnd 在每轮播放到结尾时回调（循环动画每圈都会回调），供“完成一次动作后退出”的状态使用。
 export class WebmPlayer {
   #canvas;
   #ctx;
@@ -248,9 +250,15 @@ export class WebmPlayer {
   }
 
   // 切换到新的 WebM。加载/解码失败会 reject（若已被更新的 play/stop 取代则静默返回）。
-  async play(url) {
+  // 同一 URL 且尚未播完时重复调用 play：只更新循环与周期回调，不重新解码。
+  async play(url, { loop = true, onCycleEnd = null } = {}) {
     if (!url) throw new Error('缺少 WebM 地址');
-    if (this.#sourceUrl === url && this.#session) return;
+    const current = this.#session;
+    if (this.#sourceUrl === url && current && !current.finished) {
+      current.loop = loop;
+      current.onCycleEnd = onCycleEnd;
+      return;
+    }
     const generation = ++this.#generation;
     this.#sourceUrl = url;
     this.#discardSession();
@@ -266,6 +274,8 @@ export class WebmPlayer {
     if (generation !== this.#generation) return;
 
     const session = this.#newSession(anim);
+    session.loop = loop;
+    session.onCycleEnd = onCycleEnd;
     this.#session = session;
     void this.#pump(session);
   }
@@ -308,6 +318,21 @@ export class WebmPlayer {
     let desired = Math.floor(elapsed / anim.frameMs);
     if (desired >= total) {
       if (session.exhausted) {
+        if (!session.finished) {
+          session.finished = true;
+          const onCycleEnd = session.onCycleEnd;
+          session.onCycleEnd = null;
+          if (typeof onCycleEnd === 'function') {
+            try {
+              onCycleEnd();
+            } catch (error) {
+              console.error('[OpenCode Pets] WebM 周期回调执行失败:', error);
+            }
+          }
+        }
+        // 周期回调可能已同步切换播放源；只有仍在当前会话时才继续循环
+        if (session !== this.#session || session.stale) return;
+        if (session.loop === false) return;
         this.#resetLoop(session);
         this.#maybePump(session);
         return;
@@ -346,6 +371,10 @@ export class WebmPlayer {
       dec: null,
       lastDrawn: null,
       stale: false,
+      // loop = false 时只播放一遍；onCycleEnd 在每轮播完时回调一次
+      loop: true,
+      onCycleEnd: null,
+      finished: false,
     };
   }
 
@@ -357,6 +386,7 @@ export class WebmPlayer {
     session.exhausted = false;
     session.loopStart = 0;
     session.lastDrawn = null;
+    session.finished = false;
   }
 
   #discardSession() {

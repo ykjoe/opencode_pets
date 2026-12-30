@@ -80,6 +80,27 @@ test('behaviorForState enforces priority error > tool > waiting > working > idle
   );
 });
 
+test('high-priority interactions override the OpenCode state machine (drag > wave)', () => {
+  // 拖拽 / 点击回应是客户端高优先级交互：即使断连或任务出错也要立刻打断当前动作
+  assert.equal(behaviorForState(null, 'drag'), 'drag');
+  assert.equal(behaviorForState({ connected: false }, 'wave'), 'wave');
+  assert.equal(
+    behaviorForState({ connected: true, conversations: [conv('error')] }, 'wave'),
+    'wave',
+  );
+  // drag > wave：拖拽可以打断进行中的点击回应
+  assert.equal(behaviorForState({ connected: true }, 'drag'), 'drag');
+  // 无效 / 未触发交互时不影响 OpenCode 状态推导
+  assert.equal(behaviorForState({ connected: true }, 'poke'), 'idle');
+  assert.equal(behaviorForState({ connected: true }, null), 'idle');
+  assert.equal(behaviorForState({ connected: true }), 'idle');
+});
+
+test('statusBubbleText covers high-priority interaction states', () => {
+  assert.equal(statusBubbleText('drag', null), '被拖拽中');
+  assert.equal(statusBubbleText('wave', null), '点击回应');
+});
+
 test('behaviorForState selects finer activities with coding > terminal > researching > thinking', () => {
   const base = { connected: true, active_conversations: 1 };
   assert.equal(
@@ -343,17 +364,21 @@ test('settings state catalog lists every OpenCode event hook and hides non-nativ
   assert.ok(mappedBehaviors.every((id) => Boolean(BEHAVIORS[id])));
   assert.ok(unmappedIds.every((id) => !BEHAVIORS[id]));
   // 状态机与设置里的状态图片严格同步：busy 已从状态机和设置中一并删除；
-  // disconnected 是必需的客户端连接降级状态，保留在状态机并在设置中单独分组供上传图片。
+  // drag / wave 是高优先级客户端交互状态（设置页名称带 *），disconnected 是连接降级状态。
   assert.ok(!SKIN_STATES.some((state) => state.id === 'busy'));
   assert.ok(!Object.hasOwn(BEHAVIORS, 'busy'));
-  assert.equal(SKIN_STATES.length, 10);
+  assert.equal(SKIN_STATES.length, 12);
   assert.deepEqual(
     SKIN_STATES.map((state) => state.id).sort(),
     Object.keys(BEHAVIORS).sort(),
   );
   assert.ok(SKIN_STATES.some((state) => state.id === 'disconnected'));
-  assert.deepEqual(CLIENT_RUNTIME_STATES.map((state) => state.id), ['disconnected']);
+  assert.deepEqual(CLIENT_RUNTIME_STATES.map((state) => state.id), ['drag', 'wave', 'disconnected']);
+  assert.ok(SKIN_STATES.some((state) => state.id === 'drag' && state.highPriority === true));
+  assert.ok(SKIN_STATES.some((state) => state.id === 'wave' && state.highPriority === true));
   assert.ok(!mappedBehaviors.includes('busy'));
+  assert.ok(!mappedBehaviors.includes('drag'));
+  assert.ok(!mappedBehaviors.includes('wave'));
   assert.ok(!mappedBehaviors.includes('disconnected'));
 
   const mappedHooks = OPENCODE_MATCHED_STATES.flatMap((state) => state.hooks || []);
@@ -398,6 +423,11 @@ test('built-in state animations and play/action catalogs are complete', () => {
       `missing state gif ${state.id}`,
     );
   }
+  // 高优先级交互状态复用“动作”目录的 dsh-pet 素材
+  assert.match(BUILTIN_SKIN.assets.drag, /\/action-drag\.webm$/);
+  assert.match(BUILTIN_SKIN.assets.wave, /\/action-wave\.webm$/);
+  assert.match(BUILTIN_SKIN.fallbackGifs.drag, /\/action-drag\.gif$/);
+  assert.match(BUILTIN_SKIN.fallbackGifs.wave, /\/action-wave\.gif$/);
   const catalogIds = [...SKIN_PLAY_ACTIONS, ...SKIN_ACTION_ANIMATIONS].map((item) => item.id);
   assert.equal(new Set(catalogIds).size, catalogIds.length);
   assert.ok(SKIN_PLAY_ACTIONS.length > 0);
@@ -407,6 +437,13 @@ test('built-in state animations and play/action catalogs are complete', () => {
     assert.ok(existsSync(assetPath(item.webm)), `missing catalog webm ${item.id}`);
     assert.ok(existsSync(assetPath(item.gif)), `missing catalog gif ${item.id}`);
   }
+  // 玩耍动画没有高优先级动作；拖拽与点击回应是高优先级（设置页名称带 *）
+  assert.ok(SKIN_PLAY_ACTIONS.every((item) => item.highPriority !== true));
+  const priorityActions = SKIN_ACTION_ANIMATIONS.filter((item) => item.highPriority === true);
+  assert.deepEqual(
+    priorityActions.map((item) => item.id).sort(),
+    ['action-drag', 'action-wave'],
+  );
   // 拧魔方从 working 状态移入玩耍动画。
   assert.ok(SKIN_PLAY_ACTIONS.some((item) => item.id === 'play-mofang'));
 });

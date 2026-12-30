@@ -218,6 +218,29 @@
             </div>
           </div>
           <div class="option-card">
+            <div class="option-row">
+              <div>
+                <div class="option-title">空闲玩耍间隔</div>
+                <div class="option-desc">
+                  宠物空闲超过该时间后自动随机播放一个玩耍动画（10–3600 秒，默认 300 秒；仅内置形象生效）
+                </div>
+              </div>
+              <div class="range-control">
+                <input
+                  id="opt-idle-play-secs"
+                  class="range-input"
+                  type="range"
+                  min="10"
+                  max="3600"
+                  step="10"
+                  value="300"
+                  aria-label="空闲玩耍间隔"
+                />
+                <span id="idle-play-secs-value" class="range-value">300s</span>
+              </div>
+            </div>
+          </div>
+          <div class="option-card">
             <label class="option-row" for="opt-pet-bubble">
               <div>
                 <div class="option-title">顶部任务状态气泡</div>
@@ -302,7 +325,7 @@
           </div>
           <p class="hint-text">
             状态机固定不变，请为每个状态上传一张对应图片（留空的状态会回退到空闲状态图片）。
-            “玩耍 / 动作”展示内置 dsh-pet 动画预览，不参与 OpenCode 状态机；“OpenCode 状态”下方列出 Opencode hooks（未匹配动作的 hook 只列出、不上传）。
+            名称后带 * 的是高优先级动作：触发后会立刻打断当前动画，完成一次动作后退出。
             建议使用透明背景的方形图片。
           </p>
           <div class="skin-editor-tabs" role="tablist" aria-label="宠物形象分类">
@@ -312,6 +335,16 @@
           </div>
           <div id="skin-state-grid" class="skin-state-grid"></div>
           <p id="skin-editor-status" class="status-text"></p>
+          <p class="skin-editor-credit">
+            鸣谢：内置动画素材来自开源项目
+            <a
+              href="https://github.com/PC2005-cloud/dsh-pet"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-external-link
+            >PC2005-cloud/dsh-pet</a>
+            （MIT License）
+          </p>
         </div>
         <footer class="modal-footer">
           <button id="skin-editor-delete" class="btn danger" type="button">删除此形象</button>

@@ -2,7 +2,12 @@
 // 窗口透明无边框，常驻显示的只有宠物本体；右键弹出原生菜单。
 
 import { getTauriAPI } from './tauri.js';
-import { BUILTIN_SKIN, BUILTIN_SKIN_ID, skinImageForState } from './skins.js';
+import {
+  BUILTIN_SKIN,
+  BUILTIN_SKIN_ID,
+  SKIN_PLAY_ACTIONS,
+  skinImageForState,
+} from './skins.js';
 import { WebmPlayer } from './webm-player.js';
 import {
   BEHAVIORS,
@@ -35,6 +40,10 @@ let pollTimer = null;
 let bubbleTimer = null;
 let lastError = null;
 let activeServerId = null;
+// baseBehavior 是 OpenCode 状态机的推导结果；currentBehavior 是叠加高优先级
+// 交互（拖拽 / 点击回应）与空闲玩耍动画后实际显示的行为，两者可能不同。
+let baseBehavior = 'disconnected';
+let lastMonitorState = null;
 let currentBehavior = 'disconnected';
 let activeSkin = BUILTIN_SKIN;
 let skinLoadSeq = 0;
@@ -63,6 +72,26 @@ let petDisplay = {
   hoverFontSize: 12,
 };
 let hoverVisible = false;
+
+// ---------- 高优先级交互与空闲玩耍动画 ----------
+// 拖拽 / 点击回应属于高优先级交互：触发后立刻打断当前动作，并按各自退出条件恢复。
+// 玩耍动画在空闲超过配置间隔后随机播放一次，同样可以被交互打断。
+
+// 内置 GIF 动画每段约 120 帧 × 80ms，作为 WebM 周期回调不可用时的固定周期
+const GIF_CYCLE_MS = 9600;
+// 自定义形象只有静态图片，“执行完一次动作”按固定展示时长近似
+const STATIC_ACTION_MS = 2000;
+
+// interaction: { kind: 'drag' | 'wave', cycles: number, released: boolean, timer: number|null }
+let interaction = null;
+// playAction: SKIN_PLAY_ACTIONS 条目 + { timer }（仅内置形象的空闲玩耍动画）
+let playAction = null;
+let idleSince = Date.now();
+let idlePlayIntervalMs = 300_000;
+let idlePlayIntervalId = null;
+// 拖拽会话：{ pointerId, lastX, lastY, dpr, dragging, distance, totalDx, totalDy, busy }
+let press = null;
+let suppressClick = false;
 
 // ---------- Tauri 调用辅助 ----------
 
@@ -100,6 +129,9 @@ async function safeInvoke(cmd, args) {
 function applyPetDisplay(cfg) {
   const rawScale = Number(cfg?.pet_scale);
   const scale = Number.isFinite(rawScale) ? Math.min(2, Math.max(0.5, rawScale)) : 1;
+  const rawIdleSecs = Number(cfg?.pet_idle_play_secs);
+  const idleSecs = Number.isFinite(rawIdleSecs) ? Math.min(3600, Math.max(10, rawIdleSecs)) : 300;
+  idlePlayIntervalMs = idleSecs * 1000;
   petDisplay = {
     scale,
     showBubble: cfg?.pet_show_bubble !== false,
@@ -134,6 +166,11 @@ function handleWebmError(error) {
   webmSource = '';
   if (webmPlayer) webmPlayer.stop();
   setAnimTickActive(false);
+  // WebM 会话失效意味着周期回调不再触发：为进行中的高优先级动作 / 玩耍动画补上定时器兜底
+  if (interaction) scheduleInteractionCycleTimer();
+  if (playAction && !playAction.timer) {
+    playAction.timer = setTimeout(() => endIdlePlay(), GIF_CYCLE_MS);
+  }
   updateSkinMedia(currentBehavior);
   uiLog(
     'WARN',
@@ -146,10 +183,16 @@ function handleWebmError(error) {
 function updateSkinMedia(behavior) {
   const state = BEHAVIORS[behavior] ? behavior : 'idle';
   if (activeSkin?.builtin) {
+    // 空闲超过设定间隔后的玩耍动画：仅内置形象支持，叠加在空闲状态之上（无交互时）
+    const playOverride =
+      state === 'idle' && playAction && !interaction
+        ? SKIN_PLAY_ACTIONS.find((item) => item.id === playAction.id) || null
+        : null;
     if (!webmPlayer || webmFailed) {
       const fallbackGifs = activeSkin.fallbackGifs || BUILTIN_SKIN.fallbackGifs;
-      const src =
-        fallbackGifs[state] || fallbackGifs.idle || './assets/deepseek.webp';
+      const src = playOverride
+        ? playOverride.gif
+        : fallbackGifs[state] || fallbackGifs.idle || './assets/deepseek.webp';
       if (webmPlayer) webmPlayer.stop();
       webmSource = '';
       setAnimTickActive(false);
@@ -161,16 +204,27 @@ function updateSkinMedia(behavior) {
       return;
     }
     const assets = activeSkin.assets || BUILTIN_SKIN.assets;
-    const src = assets[state] || assets.idle;
+    const src = playOverride ? playOverride.webm : assets[state] || assets.idle;
     petImageEl.hidden = true;
     petCanvasEl.hidden = false;
+    // 内置形象始终需要 tick 时钟：WebM 帧驱动与（GIF 回退时的）空闲玩耍计时都依赖它
     setAnimTickActive(true);
-    if (webmSource === src) return;
+    const playOptions = {};
+    if (playOverride) {
+      // 玩耍动画只播放一遍，结束后回到空闲状态动画
+      playOptions.loop = false;
+      playOptions.onCycleEnd = () => endIdlePlay();
+    } else if (interaction && interaction.kind === state) {
+      // 高优先级动作：每轮播完回调一次，用于“执行完一次动作后退出”
+      playOptions.loop = true;
+      playOptions.onCycleEnd = () => markInteractionCycleDone();
+    }
+    const isNewSource = webmSource !== src;
     webmSource = src;
     webmPlayer
-      .play(src)
+      .play(src, playOptions)
       .then(() => {
-        if (webmSource === src) {
+        if (isNewSource && webmSource === src) {
           uiLog('INFO', `内置形象 WebM 播放已启用（WASM 解码）: ${state}`);
         }
       })
@@ -222,6 +276,13 @@ async function loadPetSkin() {
       webmFailed = false;
       webmSource = '';
       if (webmPlayer) webmPlayer.stop();
+      // 切换形象时结束进行中的玩耍动画 / 高优先级动作，并重新计算空闲计时
+      cancelPlayAction();
+      if (interaction) {
+        clearInteractionTimer();
+        interaction = null;
+      }
+      idleSince = Date.now();
     }
     petEl.classList.toggle('skin-builtin', Boolean(activeSkin.builtin));
     petEl.classList.toggle('skin-custom', !activeSkin.builtin);
@@ -238,8 +299,22 @@ async function loadPetSkin() {
 }
 
 function applyBehavior(behavior, state) {
-  const info = BEHAVIORS[behavior] || BEHAVIORS.idle;
+  const next = BEHAVIORS[behavior] ? behavior : 'idle';
+  const idleEntered = next === 'idle' && baseBehavior !== 'idle';
+  baseBehavior = next;
+  lastMonitorState = state;
+  // 离开空闲时取消玩耍动画；重新进入空闲时重新计时
+  if (next !== 'idle') cancelPlayAction();
+  if (idleEntered) idleSince = Date.now();
+  renderPet();
+}
+
+// 按优先级渲染实际显示行为：拖拽 / 点击回应 > OpenCode 状态；
+// 空闲玩耍动画不改状态机，只在空闲行为上叠加一次动画。
+function renderPet() {
+  const behavior = interaction ? interaction.kind : baseBehavior;
   currentBehavior = BEHAVIORS[behavior] ? behavior : 'idle';
+  const info = BEHAVIORS[currentBehavior] || BEHAVIORS.idle;
 
   petEl.classList.remove(...Object.keys(BEHAVIORS).map((id) => `behavior-${id}`));
   petEl.classList.add(`behavior-${currentBehavior}`);
@@ -247,19 +322,19 @@ function applyBehavior(behavior, state) {
 
   // 正上方常驻的单行状态气泡
   if (statusBubbleEl) {
-    statusBubbleEl.textContent = statusBubbleText(currentBehavior, state);
+    statusBubbleEl.textContent = statusBubbleText(currentBehavior, lastMonitorState);
     statusBubbleEl.dataset.behavior = currentBehavior;
   }
 
   // 正下方悬停弹窗内容（不再使用原生 title，避免出现位置不固定的系统提示）
   if (hoverCardTitleEl) hoverCardTitleEl.textContent = info.text;
   if (hoverCardMetaEl) {
-    hoverCardMetaEl.textContent = state && state.connected
-      ? `活跃 ${state.active_conversations || 0} / 共 ${state.total_conversations || 0}`
+    hoverCardMetaEl.textContent = lastMonitorState && lastMonitorState.connected
+      ? `活跃 ${lastMonitorState.active_conversations || 0} / 共 ${lastMonitorState.total_conversations || 0}`
       : '右键 → 设置 可配置服务器';
   }
   if (hoverCardDeviceEl) {
-    const deviceText = state && state.connected ? state.device_name || '' : '';
+    const deviceText = lastMonitorState && lastMonitorState.connected ? lastMonitorState.device_name || '' : '';
     hoverCardDeviceEl.textContent = deviceText;
     hoverCardDeviceEl.hidden = !deviceText;
   }
@@ -411,39 +486,244 @@ async function handleConfigChanged() {
   await subscribeSSE();
 }
 
-// ---------- 宠物交互 ----------
+// ---------- 高优先级交互状态（拖拽 / 点击回应）与空闲玩耍动画 ----------
+
+// WebM 周期回调是否可用：不可用（GIF 回退 / 自定义静态形象）时用页面定时器近似“一次动作”
+function usesWebmCycle() {
+  return Boolean(activeSkin?.builtin && webmPlayer && !webmFailed);
+}
+
+function interactionCycleMs() {
+  return activeSkin?.builtin ? GIF_CYCLE_MS : STATIC_ACTION_MS;
+}
+
+function clearInteractionTimer() {
+  if (interaction?.timer) {
+    clearTimeout(interaction.timer);
+    interaction.timer = null;
+  }
+}
+
+// GIF 回退与自定义形象的周期兜底：每个周期触发一次“完成动作”回调
+function scheduleInteractionCycleTimer() {
+  clearInteractionTimer();
+  if (usesWebmCycle() || !interaction) return;
+  const ms = interactionCycleMs();
+  const fire = () => {
+    if (!interaction) return;
+    interaction.timer = null;
+    markInteractionCycleDone();
+    if (interaction && !interaction.timer) {
+      interaction.timer = setTimeout(fire, ms);
+    }
+  };
+  interaction.timer = setTimeout(fire, ms);
+}
+
+// kind: 'drag' | 'wave'。drag 优先级高于 wave（拖拽可以打断进行中的点击回应）。
+function beginInteraction(kind) {
+  if (interaction?.kind === 'drag') return;
+  if (interaction?.kind === kind) return;
+  cancelPlayAction();
+  clearInteractionTimer();
+  interaction = {
+    kind,
+    cycles: 0,
+    released: kind !== 'drag',
+    timer: null,
+  };
+  scheduleInteractionCycleTimer();
+  renderPet();
+}
+
+function markInteractionCycleDone() {
+  if (!interaction) return;
+  interaction.cycles += 1;
+  maybeFinishInteraction();
+}
+
+// 拖拽松开：悬空反馈在“移动宠物位置”完成后才允许退出
+function releaseInteraction(kind) {
+  if (interaction?.kind !== kind) return;
+  interaction.released = true;
+  maybeFinishInteraction();
+}
+
+// 退出条件：点击回应完成一次动作；悬空反馈需要“松开并完成一次动作”
+function maybeFinishInteraction() {
+  if (!interaction) return;
+  const done = interaction.kind === 'wave'
+    ? interaction.cycles >= 1
+    : interaction.released && interaction.cycles >= 1;
+  if (!done) return;
+  clearInteractionTimer();
+  interaction = null;
+  idleSince = Date.now();
+  renderPet();
+}
+
+function cancelPlayAction() {
+  if (!playAction) return;
+  if (playAction.timer) clearTimeout(playAction.timer);
+  playAction = null;
+}
+
+function endIdlePlay() {
+  if (!playAction) return;
+  cancelPlayAction();
+  idleSince = Date.now();
+  if (!interaction) renderPet();
+}
+
+// 空闲超过配置间隔后随机播放一个内置玩耍动画（只播放一遍）
+function startIdlePlay() {
+  if (!SKIN_PLAY_ACTIONS.length) return;
+  const pick = SKIN_PLAY_ACTIONS[Math.floor(Math.random() * SKIN_PLAY_ACTIONS.length)];
+  cancelPlayAction();
+  playAction = { id: pick.id, webm: pick.webm, gif: pick.gif, timer: null };
+  idleSince = Date.now();
+  if (!usesWebmCycle()) {
+    // GIF 回退：按固定周期结束本次玩耍动画
+    playAction.timer = setTimeout(() => endIdlePlay(), GIF_CYCLE_MS);
+  }
+  renderPet();
+}
+
+// 由页面定时器与 pet-anim-tick 双路驱动，避免单一计时通道失效
+function checkIdlePlay() {
+  if (!activeSkin?.builtin || !SKIN_PLAY_ACTIONS.length) return;
+  if (playAction || interaction) return;
+  if (baseBehavior !== 'idle') return;
+  if (Date.now() - idleSince < idlePlayIntervalMs) return;
+  startIdlePlay();
+}
 
 // 悬停显示/隐藏正下方的信息弹窗
 petEl.addEventListener('mouseenter', () => setHoverVisible(true));
 petEl.addEventListener('mouseleave', () => setHoverVisible(false));
 
-// 左键：拖动超过阈值才开始移动窗口，避免干扰双击打开 OpenCode；双击宠物打开 OpenCode
-let pointerDown = null;
-
-petEl.addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return;
-  pointerDown = { x: e.screenX, y: e.screenY, dragging: false };
-  petEl.classList.add('poked');
+// 左键交互：按下后指针移动超过阈值才进入拖拽，保证单击 / 双击仍然可靠。
+// 拖拽通过后端 set_position 跟随光标（而不是 OS 原生拖拽循环），webview 因此始终
+// 能收到 pointerup，宠物可以在“松开并完成一次动作”后准确退出悬空反馈状态。
+petEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !e.isPrimary) return;
+  suppressClick = false;
+  press = {
+    pointerId: e.pointerId,
+    lastX: e.screenX,
+    lastY: e.screenY,
+    dpr: window.devicePixelRatio || 1,
+    dragging: false,
+    distance: 0,
+    totalDx: 0,
+    totalDy: 0,
+    busy: false,
+    ready: false,
+    beginPromise: null,
+    pending: Promise.resolve(),
+  };
+  try {
+    petEl.setPointerCapture(e.pointerId);
+  } catch {
+    // 捕获失败时退化为普通事件流，仍可拖动窗口内的宠物
+  }
 });
 
-window.addEventListener('mousemove', (e) => {
-  if (!pointerDown || pointerDown.dragging) return;
+// 把累计位移发给后端（绝对目标位置 = 起点 + 累计位移），同一时刻最多一个 IPC 在途
+function flushDragMove() {
+  const session = press;
+  if (!session?.dragging || !session.ready || session.busy) return;
+  const payload = { dx: session.totalDx, dy: session.totalDy, dpr: session.dpr };
+  session.busy = true;
+  session.pending = Promise.resolve(safeInvoke('pet_drag_move', payload))
+    .catch((err) => {
+      console.error('[OpenCode Pets] 拖动失败:', err);
+    })
+    .finally(() => {
+      session.busy = false;
+      // 同一次按压会话的后续位移在完成后补发；旧会话不干扰新的按压
+      if (press === session) flushDragMove();
+    });
+}
+
+function finishPress(e) {
+  if (!press || (e && e.pointerId !== undefined && e.pointerId !== press.pointerId)) return;
+  const session = press;
+  press = null;
+  if (!session.dragging) return;
+  // 拖拽结束：先等待开始命令落定，再发最后位置，最后清理起点（顺序避免竞态）
+  suppressClick = true;
+  Promise.resolve(session.beginPromise)
+    .then(() => session.pending)
+    .then(() =>
+      safeInvoke('pet_drag_move', {
+        dx: session.totalDx,
+        dy: session.totalDy,
+        dpr: session.dpr,
+      }),
+    )
+    .catch((err) => {
+      console.error('[OpenCode Pets] 拖动失败:', err);
+    })
+    .then(() => safeInvoke('pet_drag_end'))
+    .catch((err) => {
+      console.error('[OpenCode Pets] 结束拖动失败:', err);
+    });
+  releaseInteraction('drag');
+}
+
+petEl.addEventListener('pointermove', (e) => {
+  if (!press || e.pointerId !== press.pointerId) return;
   if ((e.buttons & 1) === 0) {
-    pointerDown = null;
-    petEl.classList.remove('poked');
+    finishPress(e);
     return;
   }
-  if (Math.hypot(e.screenX - pointerDown.x, e.screenY - pointerDown.y) < 4) return;
-  pointerDown.dragging = true;
-  petEl.classList.remove('poked');
-  safeInvoke('pet_start_dragging').catch((err) => {
-    console.error('[OpenCode Pets] 拖动失败:', err);
-  });
+  const dx = e.screenX - press.lastX;
+  const dy = e.screenY - press.lastY;
+  press.lastX = e.screenX;
+  press.lastY = e.screenY;
+  press.distance += Math.hypot(dx, dy);
+  if (!press.dragging) {
+    if (press.distance < 4) return;
+    press.dragging = true;
+    // 高优先级“悬空反馈”：立刻打断当前动作（含点击回应）
+    beginInteraction('drag');
+    const session = press;
+    session.beginPromise = Promise.resolve(safeInvoke('pet_drag_begin'))
+      .catch((err) => {
+        console.error('[OpenCode Pets] 开始拖动失败:', err);
+      })
+      .then(() => {
+        session.ready = true;
+        // 只有同一次按压仍在进行时才补发累计位移
+        if (press === session) flushDragMove();
+      });
+  }
+  press.totalDx += dx;
+  press.totalDy += dy;
+  flushDragMove();
 });
 
-window.addEventListener('mouseup', () => {
-  pointerDown = null;
-  petEl.classList.remove('poked');
+petEl.addEventListener('pointerup', finishPress);
+petEl.addEventListener('pointercancel', finishPress);
+window.addEventListener('blur', () => {
+  if (!press) return;
+  const wasDragging = press.dragging;
+  press = null;
+  if (!wasDragging) return;
+  suppressClick = true;
+  Promise.resolve(safeInvoke('pet_drag_end')).catch(() => {});
+  releaseInteraction('drag');
+});
+
+// 单击宠物：高优先级“点击回应”；双击仍打开 OpenCode（dblclick 独立触发）
+petEl.addEventListener('click', (e) => {
+  if (e.button !== 0) return;
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
+  beginInteraction('wave');
 });
 
 petEl.addEventListener('dblclick', () => {
@@ -488,6 +768,7 @@ async function init() {
     unlistenFns.push(
       await listen('pet-anim-tick', () => {
         if (webmPlayer) webmPlayer.tick();
+        checkIdlePlay();
       }),
     );
     unlistenFns.push(
@@ -529,10 +810,15 @@ async function init() {
   await refresh();
   await subscribeSSE();
   startPoll();
+  // 空闲玩耍动画计时兜底（WebM tick 之外的第二通道）
+  idlePlayIntervalId = setInterval(checkIdlePlay, 1000);
 
   window.addEventListener('beforeunload', () => {
     if (pollTimer) clearInterval(pollTimer);
+    if (idlePlayIntervalId) clearInterval(idlePlayIntervalId);
     if (bubbleTimer) clearTimeout(bubbleTimer);
+    cancelPlayAction();
+    clearInteractionTimer();
     if (webmPlayer) webmPlayer.stop();
     setAnimTickActive(false);
     for (const unlisten of unlistenFns.splice(0)) {

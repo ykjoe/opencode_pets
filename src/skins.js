@@ -1,12 +1,14 @@
-// 宠物形象定义：动作状态机固定为 10 个状态（9 个 OpenCode 原生状态 + 1 个客户端连接降级状态），
-// 内置 DeepSeek 形象与自定义形象共用同一套状态图片映射；设置页状态卡片与状态机保持一一对应。
+// 宠物形象定义：动作状态机固定为 12 个状态（9 个 OpenCode 原生状态 + 2 个高优先级交互状态 +
+// 1 个客户端连接降级状态），内置 DeepSeek 形象与自定义形象共用同一套状态图片映射；
+// 设置页状态卡片与状态机保持一一对应。名称后带 * 的是高优先级动作，触发后立刻打断当前动画。
 // OpenCode v2 原生事件契约里的其余 hooks 只在设置页“Opencode hooks”中列出，不进入状态机。
 
 export const BUILTIN_SKIN_ID = 'deepseek';
 
 // 固定状态机列表（ID 与 main.js 中 behavior-* 类一一对应，顺序即设置页展示顺序）。
 // hooks 仅用于设置页展示该动作对应的 OpenCode 原生事件来源，不参与运行时状态判断；
-// nativeHook === false 的连接降级状态单独归入 CLIENT_RUNTIME_STATES，同样提供预览/上传以保持同步。
+// nativeHook === false 的客户端交互 / 连接降级状态归入 CLIENT_RUNTIME_STATES，
+// 其中 highPriority: true 的高优先级动作在设置页名称后展示 *。
 export const SKIN_STATES = [
   {
     id: 'idle',
@@ -91,6 +93,27 @@ export const SKIN_STATES = [
     hooks: ['session.execution.failed', 'session.step.failed'],
   },
   {
+    // 拖拽反馈是客户端交互行为，不是 OpenCode 原生 hook；高优先级，触发后打断当前动作，
+    // 松开鼠标并完成一次动作后退出（拖拽期间动画循环播放）。
+    id: 'drag',
+    label: '悬空反馈',
+    desc: '被鼠标拖拽时悬空挣扎；松开并完成一次动作后退出',
+    nativeHook: false,
+    highPriority: true,
+    kind: 'interaction',
+    hooks: [],
+  },
+  {
+    // 点击回应同样是客户端交互行为；高优先级，打断当前动作并在完成一次动作后退出。
+    id: 'wave',
+    label: '点击回应',
+    desc: '被点击时元气挥手回应；完成一次动作后退出',
+    nativeHook: false,
+    highPriority: true,
+    kind: 'interaction',
+    hooks: [],
+  },
+  {
     // 连接失败是客户端降级行为，不是 OpenCode 原生 hook；仍属于状态机，因此设置里保留对应图片槽位。
     id: 'disconnected',
     label: '找不到 OpenCode',
@@ -100,7 +123,7 @@ export const SKIN_STATES = [
   },
 ];
 
-// 设置页“OpenCode 状态”分组：有原生事件来源的状态机状态与客户端连接降级状态。
+// 设置页“OpenCode 状态”分组：有原生事件来源的状态机状态，以及客户端交互 / 连接降级状态。
 export const OPENCODE_MATCHED_STATES = SKIN_STATES.filter((state) => state.nativeHook !== false);
 export const CLIENT_RUNTIME_STATES = SKIN_STATES.filter((state) => state.nativeHook === false);
 
@@ -176,16 +199,20 @@ export const SKIN_ACTION_ANIMATIONS = [
     gif: './assets/skins/deepseek/action-dongzhang.gif',
   },
   {
+    // 高优先级交互动作：与状态机 drag / wave 状态共用同一套素材，设置页名称后带 *。
     id: 'action-drag',
     label: '被鼠标拖拽悬空反馈',
     desc: '被拖拽时悬空挣扎',
+    highPriority: true,
     webm: './assets/skins/deepseek/action-drag.webm',
     gif: './assets/skins/deepseek/action-drag.gif',
   },
   {
+    // 高优先级交互动作：与状态机 wave 状态共用同一套素材，设置页名称后带 *。
     id: 'action-wave',
     label: '点击回应-元气挥手',
     desc: '被点击时元气挥手回应',
+    highPriority: true,
     webm: './assets/skins/deepseek/action-wave.webm',
     gif: './assets/skins/deepseek/action-wave.gif',
   },
@@ -422,6 +449,9 @@ export const BUILTIN_SKIN = {
     tool: './assets/skins/deepseek/tool.webm',
     waiting: './assets/skins/deepseek/waiting.webm',
     error: './assets/skins/deepseek/error.webm',
+    // 高优先级交互状态与“动作”目录共用 dsh-pet 素材
+    drag: './assets/skins/deepseek/action-drag.webm',
+    wave: './assets/skins/deepseek/action-wave.webm',
     disconnected: './assets/skins/deepseek/disconnected.webm',
   },
   // WebM 无法播放时的 GIF 动画回退（例如部分 Linux WebKitGTK 环境缺少 VP9 解码器）
@@ -435,6 +465,8 @@ export const BUILTIN_SKIN = {
     tool: './assets/skins/deepseek/tool.gif',
     waiting: './assets/skins/deepseek/waiting.gif',
     error: './assets/skins/deepseek/error.gif',
+    drag: './assets/skins/deepseek/action-drag.gif',
+    wave: './assets/skins/deepseek/action-wave.gif',
     disconnected: './assets/skins/deepseek/disconnected.gif',
   },
 };

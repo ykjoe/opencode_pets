@@ -10,7 +10,7 @@ use crate::config::AppConfig;
 use crate::logging;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 
 /// 缩放为 1.0 时宠物盒的边长（逻辑像素，与 `style.css` 中的基准尺寸一致）。
 pub const PET_BASE_SIZE: f64 = 152.0;
@@ -24,6 +24,12 @@ pub const DEFAULT_PET_FONT_SIZE: f64 = 12.0;
 pub const MIN_PET_SCALE: f64 = 0.5;
 /// 宠物缩放上限（200%）。
 pub const MAX_PET_SCALE: f64 = 2.0;
+/// 空闲玩耍动画间隔下限（秒）。
+pub const MIN_IDLE_PLAY_SECS: f64 = 10.0;
+/// 空闲玩耍动画间隔上限（秒）。
+pub const MAX_IDLE_PLAY_SECS: f64 = 3600.0;
+/// 空闲玩耍动画间隔默认值（300 秒 = 5 分钟）。
+pub const DEFAULT_IDLE_PLAY_SECS: f64 = 300.0;
 /// 窗口最小宽度（逻辑像素），保证缩小时状态气泡与悬停弹窗仍有足够宽度。
 pub const MIN_WINDOW_WIDTH: f64 = 260.0;
 /// 宠物盒两侧的额外宽度（逻辑像素），用于容纳悬停弹窗与状态气泡。
@@ -59,6 +65,14 @@ pub fn normalize_pet_font_size(size: f64) -> f64 {
         return DEFAULT_PET_FONT_SIZE;
     }
     size.clamp(MIN_PET_FONT_SIZE, MAX_PET_FONT_SIZE).round()
+}
+
+/// 把空闲玩耍间隔夹到允许范围；非有限值回退为默认间隔。
+pub fn normalize_idle_play_secs(secs: f64) -> f64 {
+    if !secs.is_finite() {
+        return DEFAULT_IDLE_PLAY_SECS;
+    }
+    secs.clamp(MIN_IDLE_PLAY_SECS, MAX_IDLE_PLAY_SECS)
 }
 
 /// 顶部状态气泡区域高度（逻辑像素）。
@@ -222,6 +236,31 @@ pub fn apply_pet_window_layout(app: &AppHandle, cfg: &AppConfig) {
     }
 }
 
+/// 把目标窗口位置（物理像素）夹进其中心所在显示器的工作区，避免拖拽把宠物移出屏幕。
+///
+/// 返回夹紧后的物理坐标；找不到显示器信息时原样返回。供 `pet_drag_move` 使用。
+pub fn clamp_window_position(window: &WebviewWindow, x: f64, y: f64) -> (f64, f64) {
+    let size = window
+        .outer_size()
+        .map(|s| (s.width as f64, s.height as f64))
+        .unwrap_or((0.0, 0.0));
+    let monitor = window
+        .app_handle()
+        .monitor_from_point(x + size.0 / 2.0, y + size.1 / 2.0)
+        .ok()
+        .flatten()
+        .or_else(|| window.current_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return (x, y);
+    };
+    let area = monitor.work_area();
+    let min_x = area.position.x as f64;
+    let min_y = area.position.y as f64;
+    let max_x = (area.position.x as f64 + area.size.width as f64 - size.0).max(min_x);
+    let max_y = (area.position.y as f64 + area.size.height as f64 - size.1).max(min_y);
+    (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
+}
+
 /// 更新悬停弹窗可见状态并重新计算窗口高度（可见时变高，隐藏时缩回）。
 pub fn set_hover_visible(app: &AppHandle, visible: bool) {
     let previous = HOVER_VISIBLE.swap(visible, Ordering::SeqCst);
@@ -249,6 +288,18 @@ mod tests {
         assert_eq!(normalize_pet_scale(1.234), 1.23);
         assert_eq!(normalize_pet_scale(f64::NAN), 1.0);
         assert_eq!(normalize_pet_scale(f64::INFINITY), 1.0);
+    }
+
+    #[test]
+    fn idle_play_secs_is_clamped_and_defaulted() {
+        assert_eq!(normalize_idle_play_secs(1.0), MIN_IDLE_PLAY_SECS);
+        assert_eq!(normalize_idle_play_secs(99_999.0), MAX_IDLE_PLAY_SECS);
+        assert_eq!(normalize_idle_play_secs(300.0), 300.0);
+        assert_eq!(normalize_idle_play_secs(f64::NAN), DEFAULT_IDLE_PLAY_SECS);
+        assert_eq!(
+            normalize_idle_play_secs(f64::INFINITY),
+            DEFAULT_IDLE_PLAY_SECS
+        );
     }
 
     #[test]
