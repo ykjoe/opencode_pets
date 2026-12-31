@@ -21,5 +21,5 @@
 ## Next
 
 - Multi-pet display in a single floating window (one pet per configured server, polling/SSE routed by `server_id`).
-- Packaging/installer (`tauri build`) when requested. GitHub Actions workflow `.github/workflows/build.yml` builds Linux (deb/rpm/AppImage) and Windows (MSI/NSIS) bundles for x86_64 and uploads them as workflow artifacts; Linux ARM64, Windows ARM64 and Linux RISC-V (QEMU Debian sid container) jobs are best-effort experimental targets (`continue-on-error: true`, may fail/time out). Windows/RISC-V is not attempted because Rust/Tauri has no supported Windows RISC-V target. `src-tauri/icons/icon.ico` and 128px PNGs were added for Windows/Linux bundlers (the 32px `icon.png` remains the tray icon).
+- Packaging/installer (`tauri build`). GitHub Actions workflow `.github/workflows/build.yml` runs only when a `v*` tag is pushed: it builds the plain executable and installers for Linux x86_64 (deb/rpm/AppImage) and Windows x86_64 (MSI/NSIS), then a `publish-release` job uploads all binaries and installers to the GitHub Release for that tag. Linux/Windows ARM64 are best-effort experimental targets (`continue-on-error: true`, failures do not block publishing x86_64 assets). `src-tauri/icons/icon.ico` and 128px PNGs were added for Windows/Linux bundlers (the 32px `icon.png` remains the tray icon).
 - Optional log level filtering and retention.

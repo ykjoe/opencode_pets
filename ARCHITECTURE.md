@@ -14,7 +14,7 @@ The user-facing product is a **floating pet**, not a normal application window: 
 opencode_pets/
 ├── .github/
 │   └── workflows/
-│       └── build.yml           # GitHub Actions: Linux/Windows Tauri bundles (x86_64 supported; Linux/Windows ARM64 and Linux RISC-V experimental best-effort)
+│       └── build.yml           # GitHub Actions: on v* tags, build Linux/Windows x86_64 binaries + installers and publish them to the GitHub Release (ARM64 best-effort)
 ├── Cargo.toml                  # Virtual workspace manifest (members: opencode_monitor + src-tauri; only binary is the Tauri app, so `cargo run` launches it)
 ├── Cargo.lock
 ├── ARCHITECTURE.md             # This document (system architecture)
