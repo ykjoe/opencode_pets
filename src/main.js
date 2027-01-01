@@ -13,6 +13,7 @@ import {
   BEHAVIORS,
   behaviorForState,
   createRefresher,
+  hoverCardLines,
   normalizeFontSize,
   statusBubbleText,
 } from './state.js';
@@ -25,8 +26,8 @@ const statusBubbleEl = document.getElementById('status-bubble');
 const petBubbleEl = document.getElementById('pet-bubble');
 const hoverSlotEl = document.getElementById('hover-slot');
 const hoverCardEl = document.getElementById('hover-card');
-const hoverCardTitleEl = document.getElementById('hover-card-title');
-const hoverCardMetaEl = document.getElementById('hover-card-meta');
+const hoverCardStatusEl = document.getElementById('hover-card-status');
+const hoverCardModelEl = document.getElementById('hover-card-model');
 const hoverCardDeviceEl = document.getElementById('hover-card-device');
 const petCanvasEl = document.getElementById('pet-canvas');
 const petImageEl = document.getElementById('pet-image');
@@ -35,9 +36,20 @@ const petImageEl = document.getElementById('pet-image');
 const POLL_INTERVAL_MS = 5000;
 // 提示气泡显示时长（毫秒）
 const BUBBLE_DURATION_MS = 3200;
+// 顶部任务标题气泡：每隔 60 秒短暂显示 5 秒，平时不常驻
+const TOP_BUBBLE_INTERVAL_MS = 60_000;
+const TOP_BUBBLE_SHOW_MS = 5_000;
+// 原生合成器拖拽的兜底超时（毫秒）：个别 Wayland 合成器可能吞掉 pointerup，
+// 超时后自动结束拖拽交互，避免宠物永久停在“被拖拽中”状态。
+const NATIVE_DRAG_SAFETY_MS = 30000;
 
 let pollTimer = null;
 let bubbleTimer = null;
+let topBubbleEnabled = null;
+let topBubbleInterval = null;
+let topBubbleHideTimer = null;
+let topBubblePeriodicShowing = false;
+let petPointerOver = false;
 let lastError = null;
 let activeServerId = null;
 // baseBehavior 是 OpenCode 状态机的推导结果；currentBehavior 是叠加高优先级
@@ -91,6 +103,8 @@ let idlePlayIntervalMs = 300_000;
 let idlePlayIntervalId = null;
 // 拖拽会话：{ pointerId, lastX, lastY, dpr, dragging, distance, totalDx, totalDy, busy }
 let press = null;
+// Wayland 原生拖拽进行中的会话（pointerup 可能晚于或绕过页面事件）
+let activeNativeSession = null;
 let suppressClick = false;
 
 // ---------- Tauri 调用辅助 ----------
@@ -145,6 +159,53 @@ function applyPetDisplay(cfg) {
   if (statusSlotEl) statusSlotEl.hidden = !petDisplay.showBubble;
   if (hoverSlotEl) hoverSlotEl.hidden = !petDisplay.showHover;
   if (!petDisplay.showHover) setHoverVisible(false);
+  syncTopBubbleSchedule(petDisplay.showBubble);
+}
+
+// 顶部标题气泡的周期展示：启动/开启时先显示 5 秒，此后每隔 60 秒再显示 5 秒，
+// 其余时间隐藏，不占视觉注意力。
+// 顶部气泡在“周期短暂显示中”或“鼠标悬停在宠物上”时可见。
+function updateTopBubbleVisibility() {
+  if (!statusBubbleEl) return;
+  const visible = Boolean(petDisplay.showBubble) && (topBubblePeriodicShowing || petPointerOver);
+  statusBubbleEl.classList.toggle('show', visible);
+}
+
+function hideTopBubble() {
+  if (topBubbleHideTimer) {
+    clearTimeout(topBubbleHideTimer);
+    topBubbleHideTimer = null;
+  }
+  topBubblePeriodicShowing = false;
+  updateTopBubbleVisibility();
+}
+
+function showTopBubbleTick() {
+  if (!petDisplay.showBubble || !statusBubbleEl) return;
+  topBubblePeriodicShowing = true;
+  updateTopBubbleVisibility();
+  if (topBubbleHideTimer) clearTimeout(topBubbleHideTimer);
+  topBubbleHideTimer = setTimeout(() => {
+    topBubbleHideTimer = null;
+    topBubblePeriodicShowing = false;
+    updateTopBubbleVisibility();
+  }, TOP_BUBBLE_SHOW_MS);
+}
+
+function syncTopBubbleSchedule(enabled) {
+  const next = Boolean(enabled);
+  if (topBubbleEnabled === next) return;
+  topBubbleEnabled = next;
+  if (topBubbleInterval) {
+    clearInterval(topBubbleInterval);
+    topBubbleInterval = null;
+  }
+  if (!next) {
+    hideTopBubble();
+    return;
+  }
+  showTopBubbleTick();
+  topBubbleInterval = setInterval(showTopBubbleTick, TOP_BUBBLE_INTERVAL_MS);
 }
 
 // ---------- 宠物显示与状态 ----------
@@ -314,30 +375,22 @@ function applyBehavior(behavior, state) {
 function renderPet() {
   const behavior = interaction ? interaction.kind : baseBehavior;
   currentBehavior = BEHAVIORS[behavior] ? behavior : 'idle';
-  const info = BEHAVIORS[currentBehavior] || BEHAVIORS.idle;
 
   petEl.classList.remove(...Object.keys(BEHAVIORS).map((id) => `behavior-${id}`));
   petEl.classList.add(`behavior-${currentBehavior}`);
   updateSkinMedia(currentBehavior);
 
-  // 正上方常驻的单行状态气泡
+  // 正上方单行状态气泡（由周期定时器控制短暂显示，内容保持实时更新）
   if (statusBubbleEl) {
     statusBubbleEl.textContent = statusBubbleText(currentBehavior, lastMonitorState);
     statusBubbleEl.dataset.behavior = currentBehavior;
   }
 
-  // 正下方悬停弹窗内容（不再使用原生 title，避免出现位置不固定的系统提示）
-  if (hoverCardTitleEl) hoverCardTitleEl.textContent = info.text;
-  if (hoverCardMetaEl) {
-    hoverCardMetaEl.textContent = lastMonitorState && lastMonitorState.connected
-      ? `活跃 ${lastMonitorState.active_conversations || 0} / 共 ${lastMonitorState.total_conversations || 0}`
-      : '右键 → 设置 可配置服务器';
-  }
-  if (hoverCardDeviceEl) {
-    const deviceText = lastMonitorState && lastMonitorState.connected ? lastMonitorState.device_name || '' : '';
-    hoverCardDeviceEl.textContent = deviceText;
-    hoverCardDeviceEl.hidden = !deviceText;
-  }
+  // 正下方悬停弹窗固定三行：状态 + 活跃对话数 / 当前会话模型 / 设备名
+  const cardLines = hoverCardLines(currentBehavior, lastMonitorState);
+  if (hoverCardStatusEl) hoverCardStatusEl.textContent = cardLines.status;
+  if (hoverCardModelEl) hoverCardModelEl.textContent = cardLines.model;
+  if (hoverCardDeviceEl) hoverCardDeviceEl.textContent = cardLines.device;
 }
 
 // 鼠标移到宠物上时，信息弹窗固定在宠物正下方显示（不跟随光标），同时让窗口临时增高以容纳弹窗
@@ -598,15 +651,25 @@ function checkIdlePlay() {
   startIdlePlay();
 }
 
-// 悬停显示/隐藏正下方的信息弹窗
-petEl.addEventListener('mouseenter', () => setHoverVisible(true));
-petEl.addEventListener('mouseleave', () => setHoverVisible(false));
+// 鼠标移入宠物时同时显示顶部状态气泡与正下方悬停弹窗；移出后顶部气泡回到周期展示
+petEl.addEventListener('mouseenter', () => {
+  petPointerOver = true;
+  setHoverVisible(true);
+  updateTopBubbleVisibility();
+});
+petEl.addEventListener('mouseleave', () => {
+  petPointerOver = false;
+  setHoverVisible(false);
+  updateTopBubbleVisibility();
+});
 
 // 左键交互：按下后指针移动超过阈值才进入拖拽，保证单击 / 双击仍然可靠。
-// 拖拽通过后端 set_position 跟随光标（而不是 OS 原生拖拽循环），webview 因此始终
-// 能收到 pointerup，宠物可以在“松开并完成一次动作”后准确退出悬空反馈状态。
+// Wayland（含 WSLg）无法用 `set_position` 移动顶层窗口，改由后端 `pet_drag_begin`
+// 启动合成器原生拖拽；其他平台继续用 Pointer Events + `set_position` 手动跟随，
+// 拖拽结束后可准确收到 `pointerup` 并退出悬空反馈状态。
 petEl.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !e.isPrimary) return;
+  if (activeNativeSession) endNativeDrag(activeNativeSession);
   suppressClick = false;
   press = {
     pointerId: e.pointerId,
@@ -619,6 +682,10 @@ petEl.addEventListener('pointerdown', (e) => {
     totalDy: 0,
     busy: false,
     ready: false,
+    failed: false,
+    ended: false,
+    native: false,
+    safetyTimer: null,
     beginPromise: null,
     pending: Promise.resolve(),
   };
@@ -632,7 +699,9 @@ petEl.addEventListener('pointerdown', (e) => {
 // 把累计位移发给后端（绝对目标位置 = 起点 + 累计位移），同一时刻最多一个 IPC 在途
 function flushDragMove() {
   const session = press;
-  if (!session?.dragging || !session.ready || session.busy) return;
+  if (!session?.dragging || !session.ready || session.busy || session.native || session.failed) {
+    return;
+  }
   const payload = { dx: session.totalDx, dy: session.totalDy, dpr: session.dpr };
   session.busy = true;
   session.pending = Promise.resolve(safeInvoke('pet_drag_move', payload))
@@ -646,29 +715,55 @@ function flushDragMove() {
     });
 }
 
+// 结束 Wayland 原生拖拽会话：通知后端清理状态并恢复交互状态机。
+function endNativeDrag(session) {
+  if (!session || session.ended) return;
+  session.ended = true;
+  if (session.safetyTimer) {
+    clearTimeout(session.safetyTimer);
+    session.safetyTimer = null;
+  }
+  if (activeNativeSession === session) activeNativeSession = null;
+  if (press === session) press = null;
+  suppressClick = true;
+  Promise.resolve(safeInvoke('pet_drag_end')).catch((err) => {
+    console.error('[OpenCode Pets] 结束拖动失败:', err);
+  });
+  releaseInteraction('drag');
+}
+
 function finishPress(e) {
   if (!press || (e && e.pointerId !== undefined && e.pointerId !== press.pointerId)) return;
   const session = press;
   press = null;
   if (!session.dragging) return;
-  // 拖拽结束：先等待开始命令落定，再发最后位置，最后清理起点（顺序避免竞态）
   suppressClick = true;
-  Promise.resolve(session.beginPromise)
-    .then(() => session.pending)
-    .then(() =>
-      safeInvoke('pet_drag_move', {
-        dx: session.totalDx,
-        dy: session.totalDy,
-        dpr: session.dpr,
-      }),
-    )
-    .catch((err) => {
-      console.error('[OpenCode Pets] 拖动失败:', err);
-    })
-    .then(() => safeInvoke('pet_drag_end'))
-    .catch((err) => {
-      console.error('[OpenCode Pets] 结束拖动失败:', err);
-    });
+  // 拖拽结束：先等待开始命令落定，再按拖拽模式收尾（顺序避免竞态）
+  Promise.resolve(session.beginPromise).then(() => {
+    if (session.native) {
+      endNativeDrag(session);
+      return;
+    }
+    if (session.failed) {
+      safeInvoke('pet_drag_end').catch(() => {});
+      return;
+    }
+    return session.pending
+      .then(() =>
+        safeInvoke('pet_drag_move', {
+          dx: session.totalDx,
+          dy: session.totalDy,
+          dpr: session.dpr,
+        }),
+      )
+      .catch((err) => {
+        console.error('[OpenCode Pets] 拖动失败:', err);
+      })
+      .then(() => safeInvoke('pet_drag_end'))
+      .catch((err) => {
+        console.error('[OpenCode Pets] 结束拖动失败:', err);
+      });
+  });
   releaseInteraction('drag');
 }
 
@@ -678,6 +773,7 @@ petEl.addEventListener('pointermove', (e) => {
     finishPress(e);
     return;
   }
+  if (press.dragging && press.native) return;
   const dx = e.screenX - press.lastX;
   const dy = e.screenY - press.lastY;
   press.lastX = e.screenX;
@@ -690,13 +786,26 @@ petEl.addEventListener('pointermove', (e) => {
     beginInteraction('drag');
     const session = press;
     session.beginPromise = Promise.resolve(safeInvoke('pet_drag_begin'))
-      .catch((err) => {
-        console.error('[OpenCode Pets] 开始拖动失败:', err);
-      })
-      .then(() => {
+      .then((native) => {
+        session.native = Boolean(native);
         session.ready = true;
-        // 只有同一次按压仍在进行时才补发累计位移
-        if (press === session) flushDragMove();
+        if (session.native) {
+          activeNativeSession = session;
+          session.safetyTimer = setTimeout(
+            () => endNativeDrag(session),
+            NATIVE_DRAG_SAFETY_MS,
+          );
+          // 开始命令返回前指针已经松开：立即收尾
+          if (press !== session) endNativeDrag(session);
+        } else if (press === session) {
+          // 只有同一次按压仍在进行时才补发累计位移
+          flushDragMove();
+        }
+      })
+      .catch((err) => {
+        session.failed = true;
+        console.error('[OpenCode Pets] 开始拖动失败:', err);
+        uiLog('ERROR', `开始拖动失败: ${err}`);
       });
   }
   press.totalDx += dx;
@@ -707,12 +816,23 @@ petEl.addEventListener('pointermove', (e) => {
 petEl.addEventListener('pointerup', finishPress);
 petEl.addEventListener('pointercancel', finishPress);
 window.addEventListener('blur', () => {
-  if (!press) return;
-  const wasDragging = press.dragging;
+  const session = press;
+  if (!session) {
+    if (activeNativeSession) endNativeDrag(activeNativeSession);
+    return;
+  }
+  const wasDragging = session.dragging;
   press = null;
   if (!wasDragging) return;
   suppressClick = true;
-  Promise.resolve(safeInvoke('pet_drag_end')).catch(() => {});
+  Promise.resolve(session.beginPromise).then(() => {
+    if (session.native) {
+      endNativeDrag(session);
+      return;
+    }
+    if (session.failed) return;
+    safeInvoke('pet_drag_end').catch(() => {});
+  });
   releaseInteraction('drag');
 });
 

@@ -58,7 +58,7 @@ body {
   padding: 4px 8px;
 }
 
-/* 宠物正上方常驻的单行任务状态气泡 */
+/* 宠物正上方的单行任务状态气泡：默认隐藏，按周期短暂显示（见 main.js 定时逻辑） */
 .status-bubble {
   max-width: 100%;
   padding: 2px 10px;
@@ -73,6 +73,14 @@ body {
   text-overflow: ellipsis;
   pointer-events: none;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease;
+}
+
+.status-bubble.show {
+  opacity: 1;
+  visibility: visible;
 }
 
 .status-bubble[data-behavior='working'] {
@@ -236,25 +244,22 @@ body {
   transform: translateY(0);
 }
 
-.hover-card-title {
+.hover-card-status {
   font-weight: 700;
   color: #e0f2fe;
 }
 
-.hover-card-meta {
+.hover-card-model {
   color: #cbd5e1;
 }
 
 .hover-card-device {
-  max-width: 100%;
   color: #94a3b8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.hover-card-title,
-.hover-card-meta {
+.hover-card-status,
+.hover-card-model,
+.hover-card-device {
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;

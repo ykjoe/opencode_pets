@@ -27,6 +27,9 @@ pub struct Conversation {
     /// 活跃会话当前更细粒度的动作，供前端选择对应动画；非活跃会话为空。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<ConversationActivity>,
+    /// 会话当前使用的模型 ID（来自 `/api/session` 的 `model.id`），可能为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// 活跃会话的细分动作：由最近消息中的工具调用或推理/回复阶段推导。

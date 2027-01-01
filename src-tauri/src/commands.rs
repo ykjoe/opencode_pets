@@ -446,21 +446,42 @@ pub fn pet_menu_action(app: AppHandle, action: String) -> Result<(), String> {
 
 /// 拖拽起点（窗口物理坐标）：由 `pet_drag_begin` 记录、`pet_drag_end` 清除。
 ///
-/// 前端改用 Pointer Events + `set_position` 跟随光标移动窗口，而不是 OS 原生拖拽循环，
-/// 这样 webview 始终能收到 `pointerup`，宠物可以在拖拽结束后准确退出“悬空反馈”状态。
+/// X11/Windows/macOS 上前端用 Pointer Events + `set_position` 跟随光标移动窗口，而不是
+/// OS 原生拖拽循环，这样 webview 始终能收到 `pointerup`，宠物可以在拖拽结束后准确退出
+/// “悬空反馈”状态；Wayland（含 WSLg）不允许客户端 `set_position` 定位顶层窗口，改由
+/// `pet_drag_begin` 调用合成器原生拖拽。
 fn drag_origin() -> &'static Mutex<Option<(i32, i32)>> {
     static ORIGIN: std::sync::OnceLock<Mutex<Option<(i32, i32)>>> = std::sync::OnceLock::new();
     ORIGIN.get_or_init(|| Mutex::new(None))
 }
 
+/// 判断窗口是否运行在 Wayland 后端：Wayland 不允许客户端用 `set_position` 定位顶层窗口，
+/// 自定义拖拽无效，必须交给合成器的交互式移动（`start_dragging`）。
+#[cfg(all(unix, not(target_os = "macos")))]
+fn is_wayland_window(window: &WebviewWindow) -> bool {
+    use gtk::prelude::*;
+    window
+        .gtk_window()
+        .ok()
+        .is_some_and(|gtk_window| gtk_window.display().type_().name() == "GdkWaylandDisplay")
+}
+
 /// 记录拖拽起点：宠物前端在指针移动达到阈值后调用，后续 `pet_drag_move` 以此为基准。
+///
+/// 返回 `true` 表示窗口正在 Wayland 后端运行，已改用 OS 合成器原生拖拽（无需再调用
+/// `pet_drag_move`）；返回 `false` 表示继续使用 `set_position` 手动跟随。
 #[command]
-pub fn pet_drag_begin(window: WebviewWindow) -> Result<(), String> {
+pub fn pet_drag_begin(window: WebviewWindow) -> Result<bool, String> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if is_wayland_window(&window) {
+        window.start_dragging().map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     *drag_origin()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((pos.x, pos.y));
-    Ok(())
+    Ok(false)
 }
 
 /// 按前端累计位移移动宠物窗口（CSS 像素 × 缩放 = 物理像素），并夹进目标显示器工作区。

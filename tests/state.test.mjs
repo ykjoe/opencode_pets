@@ -5,6 +5,8 @@ import {
   BEHAVIORS,
   behaviorForState,
   createRefresher,
+  currentConversation,
+  hoverCardLines,
   normalizeFontSize,
   statusBubbleText,
   shortenText,
@@ -170,21 +172,21 @@ test('statusBubbleText reflects fine activity titles and fallbacks', () => {
     active_conversations: 1,
     conversations: [{ status: 'running', activity: 'coding', title: '重构状态机' }],
   };
-  assert.equal(statusBubbleText('coding', state), '写代码：重构状态机');
+  assert.equal(statusBubbleText('coding', state), '重构状态机');
   assert.equal(statusBubbleText('terminal', { ...state, conversations: [] }), '执行命令中');
   assert.equal(
     statusBubbleText('researching', {
       ...state,
       conversations: [{ status: 'running', activity: 'researching', title: '查 API 文档' }],
     }),
-    '查资料：查 API 文档',
+    '查 API 文档',
   );
   assert.equal(
     statusBubbleText('thinking', {
       ...state,
       conversations: [{ status: 'running', activity: 'thinking', title: '设计方案' }],
     }),
-    '思考中：设计方案',
+    '设计方案',
   );
 });
 
@@ -205,13 +207,68 @@ test('statusBubbleText reflects behavior and conversation titles', () => {
     ],
   };
   assert.equal(statusBubbleText('disconnected', null), '未连接 OpenCode');
-  assert.equal(statusBubbleText('error', state), '任务出错：修复构建');
+  assert.equal(statusBubbleText('error', state), '修复构建');
   assert.equal(statusBubbleText('error', { ...state, conversations: [conv('error')] }), '任务出错了');
   assert.equal(statusBubbleText('tool', state), '调用工具中');
   assert.equal(statusBubbleText('waiting', state), '等你回复');
-  assert.equal(statusBubbleText('working', state), '工作中：写文档');
-  assert.equal(statusBubbleText('idle', state), '空闲中 · 共 5 个会话');
+  assert.equal(statusBubbleText('working', state), '写文档');
+  // 顶部气泡不再显示会话总数
+  assert.equal(statusBubbleText('idle', state), '空闲中');
   assert.equal(statusBubbleText('idle', { ...state, total_conversations: 0 }), '空闲中');
+});
+
+test('currentConversation selects the conversation matching the active behavior', () => {
+  const state = {
+    connected: true,
+    active_conversations: 2,
+    conversations: [
+      { status: 'error', title: '修复构建' },
+      { status: 'running', activity: 'coding', title: '重构状态机', model: 'anthropic/claude-sonnet' },
+    ],
+  };
+  assert.equal(currentConversation(state, 'coding')?.title, '重构状态机');
+  assert.equal(currentConversation(state, 'error')?.title, '修复构建');
+  assert.equal(currentConversation(state, 'idle'), null);
+  assert.equal(currentConversation({ connected: false }, 'coding'), null);
+});
+
+test('hoverCardLines renders status/active, model and device without totals', () => {
+  const state = {
+    connected: true,
+    active_conversations: 2,
+    total_conversations: 5,
+    device_name: 'Ubuntu-22.04',
+    conversations: [
+      { status: 'error', title: '修复构建' },
+      { status: 'running', activity: 'coding', title: '重构状态机', model: 'anthropic/claude-sonnet' },
+    ],
+  };
+  const lines = hoverCardLines('coding', state);
+  assert.deepEqual(lines, {
+    status: '写代码中 · 活跃 2',
+    model: 'anthropic/claude-sonnet',
+    device: 'Ubuntu-22.04',
+  });
+  const joined = Object.values(lines).join(' ');
+  assert.ok(!joined.includes('活跃对话'));
+  assert.ok(!joined.includes('模型：'));
+  assert.ok(!joined.includes('设备：'));
+  assert.ok(!joined.includes('共'));
+  const codingOnly = { ...state, conversations: [state.conversations[1]] };
+  assert.equal(hoverCardLines('drag', codingOnly).model, 'anthropic/claude-sonnet');
+  assert.equal(
+    hoverCardLines('idle', {
+      ...state,
+      active_conversations: 0,
+      conversations: [{ status: 'idle', title: '旧会话', model: 'old/model' }],
+    }).model,
+    '—',
+  );
+  assert.deepEqual(hoverCardLines('disconnected', null), {
+    status: '找不到 OpenCode · 活跃 0',
+    model: '—',
+    device: '—',
+  });
 });
 
 test('normalizeFontSize clamps and rounds', () => {

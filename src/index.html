@@ -9,7 +9,7 @@
   <body>
     <!-- 悬浮宠物窗口：透明无边框，只显示宠物本体、正上方状态气泡与正下方悬停弹窗 -->
     <div id="pet-stage" class="pet-stage">
-      <!-- 宠物正上方：常驻单行任务状态气泡；临时提示显示时覆盖在同一位置 -->
+      <!-- 宠物正上方：周期/悬停显示的单行任务状态气泡；临时提示显示时覆盖在同一位置 -->
       <div class="status-slot">
         <div id="status-bubble" class="status-bubble" role="status" aria-live="polite">
           连接 OpenCode 中…
@@ -42,8 +42,8 @@
       <!-- 宠物正下方：鼠标悬停时显示的信息弹窗（位置固定，不跟随光标） -->
       <div id="hover-slot" class="hover-slot">
         <div id="hover-card" class="hover-card" role="tooltip" aria-hidden="true">
-          <div id="hover-card-title" class="hover-card-title"></div>
-          <div id="hover-card-meta" class="hover-card-meta"></div>
+          <div id="hover-card-status" class="hover-card-status"></div>
+          <div id="hover-card-model" class="hover-card-model"></div>
           <div id="hover-card-device" class="hover-card-device"></div>
         </div>
       </div>

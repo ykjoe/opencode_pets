@@ -58,6 +58,13 @@ struct Session {
     outcome: Option<String>,
     time: SessionTime,
     tokens: Option<SessionTokens>,
+    model: Option<SessionModel>,
+}
+
+/// `/api/session` 中会话当前使用的模型信息。
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SessionModel {
+    id: String,
 }
 
 /// 会话时间戳（毫秒）。
@@ -535,6 +542,12 @@ fn session_to_conversation(
     let last_message_at = chrono::DateTime::from_timestamp_millis(session.time.updated);
 
     let token_count = session.tokens.as_ref().map(|t| t.input + t.output);
+    let model = session
+        .model
+        .as_ref()
+        .map(|m| m.id.trim())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
 
     Conversation {
         id: session.id,
@@ -544,6 +557,7 @@ fn session_to_conversation(
         message_count: 0,
         token_count,
         activity: None,
+        model,
     }
 }
 
@@ -660,6 +674,7 @@ mod tests {
                 viewed: None,
             },
             tokens: None,
+            model: None,
         }
     }
 
@@ -762,7 +777,7 @@ mod tests {
     #[test]
     fn fetch_conversations_maps_active_sessions() {
         let session_body = r#"{"data":[
-            {"id":"ses_run","title":"Run","outcome":null,"time":{"created":1,"updated":1}},
+            {"id":"ses_run","title":"Run","outcome":null,"time":{"created":1,"updated":1},"model":{"id":"anthropic/claude-sonnet","providerID":"anthropic"}},
             {"id":"ses_wait","title":"Wait","outcome":null,"time":{"created":1,"updated":1}}
         ]}"#
         .to_string();
@@ -782,9 +797,11 @@ mod tests {
         let run = convs.iter().find(|c| c.id == "ses_run").unwrap();
         assert!(matches!(run.status, ConversationStatus::Running));
         assert_eq!(run.activity, Some(ConversationActivity::Terminal));
+        assert_eq!(run.model.as_deref(), Some("anthropic/claude-sonnet"));
         let wait = convs.iter().find(|c| c.id == "ses_wait").unwrap();
         assert!(matches!(wait.status, ConversationStatus::WaitingInput));
         assert_eq!(wait.activity, None);
+        assert_eq!(wait.model, None);
         handle.join().unwrap();
     }
 
