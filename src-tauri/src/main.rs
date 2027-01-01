@@ -10,6 +10,7 @@ mod logging;
 mod menu;
 mod pet_layout;
 mod skins;
+mod updater;
 
 fn main() {
     logging::init();
@@ -28,6 +29,8 @@ fn main() {
             if let Err(e) = menu::setup_tray(app.handle()) {
                 logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
             }
+            // 启动后静默检查一次更新：只写日志并缓存结果，供设置页展示，不打扰宠物界面。
+            updater::start_startup_check(app.handle().clone());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -61,6 +64,9 @@ fn main() {
             commands::pet_get_custom_skins,
             commands::pet_save_custom_skin,
             commands::pet_delete_custom_skin,
+            updater::pet_get_update_info,
+            updater::pet_check_update,
+            updater::pet_install_update,
             pet_layout::pet_hover_set_visible,
             anim::pet_anim_set_active,
         ])

@@ -39,6 +39,20 @@ const themeEl = document.getElementById('opt-theme');
 const desktopPathEl = document.getElementById('opt-desktop-path');
 const cliPathEl = document.getElementById('opt-cli-path');
 
+// 版本与更新
+const appVersionEl = document.getElementById('app-version');
+const updateStatusEl = document.getElementById('update-status');
+const checkUpdateBtn = document.getElementById('btn-check-update');
+const updateDetailsEl = document.getElementById('update-details');
+const updateVersionLineEl = document.getElementById('update-version-line');
+const updateHintEl = document.getElementById('update-hint');
+const updateNotesEl = document.getElementById('update-notes');
+const installUpdateBtn = document.getElementById('btn-install-update');
+const openReleaseBtn = document.getElementById('btn-open-release');
+const updateProgressEl = document.getElementById('update-progress');
+const updateProgressBarEl = document.getElementById('update-progress-bar');
+const updateProgressTextEl = document.getElementById('update-progress-text');
+
 const tabButtons = document.querySelectorAll('.tab-btn');
 const tabGeneralEl = document.getElementById('tab-general');
 const tabAppearanceEl = document.getElementById('tab-appearance');
@@ -81,6 +95,13 @@ let customSkins = [];
 // 自动发现的本地 OpenCode 探测结果
 let autoProbe = null;
 let probing = false;
+
+// 版本与更新状态（info 来自后端缓存 / 手动检查，progress 来自下载安装事件）
+let updateInfo = null;
+let updateChecking = false;
+let updateInstalling = false;
+let updateProgress = null;
+let updateError = '';
 
 // 自定义形象编辑界面状态
 let editorSkinId = null;
@@ -579,6 +600,7 @@ async function load() {
     cliPathEl.value = state.opencode_cli_path;
     render();
     renderSkins();
+    await refreshUpdateInfo();
   } catch (e) {
     setStatus(`读取配置失败：${e}`, 'err');
     return;
@@ -678,6 +700,162 @@ autostartEl.addEventListener('change', () => {
   setStatus('开机自启动将在保存设置后生效', '');
 });
 
+// ---------- 版本与更新 ----------
+
+function formatVersion(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '—';
+  return /^(v|V)/.test(text) ? text : `v${text}`;
+}
+
+function formatBytes(bytes) {
+  const size = Number(bytes);
+  if (!Number.isFinite(size) || size <= 0) return '';
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${Math.round(size)} B`;
+}
+
+function setUpdateStatus(message, kind) {
+  updateStatusEl.textContent = message || '';
+  updateStatusEl.className = 'option-desc' + (kind ? ` ${kind}` : '');
+}
+
+// 进度阶段对应的文字（同时用于进度条下方与状态行）
+function updateStageText(progress) {
+  const stage = progress?.stage || 'downloading';
+  if (stage === 'verifying') return '正在校验更新包完整性…';
+  if (stage === 'installing') return '正在安装更新，应用即将自动重启…';
+  const total = Number(progress?.total) || 0;
+  const downloaded = Number(progress?.downloaded) || 0;
+  const percent = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+  const size = total > 0
+    ? `${formatBytes(downloaded)} / ${formatBytes(total)}`
+    : formatBytes(downloaded);
+  return `正在下载更新…${size ? ` ${size}` : ''}${total > 0 ? `（${percent}%）` : ''}`;
+}
+
+function renderUpdate() {
+  const info = updateInfo;
+  appVersionEl.textContent = formatVersion(info?.current_version);
+
+  checkUpdateBtn.disabled = updateChecking || updateInstalling || !invoke;
+  checkUpdateBtn.textContent = updateChecking ? '检查中…' : '检查更新';
+
+  // 下载/安装进度条
+  if (updateInstalling && updateProgress) {
+    updateProgressEl.hidden = false;
+    const stage = updateProgress.stage || 'downloading';
+    const total = Number(updateProgress.total) || 0;
+    const downloaded = Number(updateProgress.downloaded) || 0;
+    const percent = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+    updateProgressBarEl.style.width = `${stage === 'downloading' ? percent : 100}%`;
+    updateProgressTextEl.textContent = updateStageText(updateProgress);
+  } else {
+    updateProgressEl.hidden = true;
+  }
+
+  // 新版本详情（更新说明用 textContent 渲染，避免 Markdown/HTML 注入）
+  const hasUpdate = Boolean(info?.checked && info?.has_update);
+  updateDetailsEl.hidden = !hasUpdate;
+  if (hasUpdate) {
+    const assetName = info.asset_name || '未找到当前平台的更新包';
+    const sizeText = formatBytes(info.asset_size);
+    updateVersionLineEl.textContent =
+      `${formatVersion(info.latest_version)} · ${assetName}${sizeText ? ` · ${sizeText}` : ''}`;
+    const hint = info.install_hint || '';
+    updateHintEl.hidden = !hint;
+    updateHintEl.textContent = hint;
+    updateNotesEl.hidden = !info.release_notes;
+    updateNotesEl.textContent = info.release_notes || '';
+    installUpdateBtn.hidden = !info.can_install;
+    installUpdateBtn.disabled = updateInstalling || !invoke;
+  }
+
+  // 状态行
+  if (updateError) {
+    setUpdateStatus(updateError, 'err');
+  } else if (updateInstalling) {
+    setUpdateStatus(updateProgress ? updateStageText(updateProgress) : '正在准备更新…');
+  } else if (updateChecking) {
+    setUpdateStatus('正在检查更新…');
+  } else if (info?.checked) {
+    if (hasUpdate) {
+      setUpdateStatus(
+        info.can_install
+          ? `发现新版本 ${formatVersion(info.latest_version)}，可一键下载安装`
+          : `发现新版本 ${formatVersion(info.latest_version)}，当前环境无法自动安装（见下方提示）`,
+        'ok',
+      );
+    } else {
+      setUpdateStatus(`已是最新版本（${formatVersion(info.latest_version)}），检查时间：${info.checked_at || '—'}`, 'ok');
+    }
+  } else {
+    setUpdateStatus('应用启动时会静默检查一次更新，也可以在这里手动检查');
+  }
+}
+
+async function refreshUpdateInfo() {
+  if (!invoke) return;
+  try {
+    updateInfo = await invoke('pet_get_update_info');
+  } catch {
+    // 后端不可用时保持初始占位状态
+  }
+  renderUpdate();
+}
+
+checkUpdateBtn.addEventListener('click', async () => {
+  if (!invoke || updateChecking || updateInstalling) return;
+  updateChecking = true;
+  updateError = '';
+  renderUpdate();
+  try {
+    updateInfo = await invoke('pet_check_update');
+  } catch (e) {
+    updateError = `检查更新失败：${e}`;
+  } finally {
+    updateChecking = false;
+    renderUpdate();
+  }
+});
+
+installUpdateBtn.addEventListener('click', async () => {
+  if (!invoke || updateInstalling || updateChecking) return;
+  updateInstalling = true;
+  updateError = '';
+  updateProgress = {
+    stage: 'downloading',
+    downloaded: 0,
+    total: Number(updateInfo?.asset_size) || 0,
+  };
+  renderUpdate();
+  try {
+    await invoke('pet_install_update');
+    // 成功后后端会退出并重启应用；保持“正在安装”状态直到窗口随进程关闭
+    updateProgress = {
+      stage: 'installing',
+      downloaded: updateProgress.total,
+      total: updateProgress.total,
+    };
+    renderUpdate();
+  } catch (e) {
+    updateInstalling = false;
+    updateProgress = null;
+    updateError = `安装更新失败：${e}`;
+    renderUpdate();
+  }
+});
+
+openReleaseBtn.addEventListener('click', () => {
+  const url = updateInfo?.release_url;
+  if (!url || !invoke) return;
+  invoke('pet_open_url', { url }).catch((e) => {
+    updateError = `打开发布页面失败：${e}`;
+    renderUpdate();
+  });
+});
+
 petScaleEl.addEventListener('input', () => {
   const value = Math.min(2, Math.max(0.5, Number(petScaleEl.value) || 1));
   state.pet_scale = value;
@@ -718,6 +896,9 @@ petHoverEl.addEventListener('change', () => {
 
 // 右键菜单/托盘切换置顶后，同步已打开设置页的复选框
 let unlistenTopmost = null;
+// 启动静默检查完成 / 下载安装进度：实时同步设置页的更新区块
+let unlistenUpdateInfo = null;
+let unlistenUpdateProgress = null;
 if (listen) {
   listen('topmost-changed', (event) => {
     const pinned = event.payload?.always_on_top;
@@ -730,12 +911,35 @@ if (listen) {
       unlistenTopmost = unlisten;
     })
     .catch(() => {});
+  listen('update-info', (event) => {
+    const payload = event?.payload;
+    if (!payload || typeof payload !== 'object') return;
+    updateInfo = payload;
+    if (!updateChecking && !updateInstalling) renderUpdate();
+  })
+    .then((unlisten) => {
+      unlistenUpdateInfo = unlisten;
+    })
+    .catch(() => {});
+  listen('update-progress', (event) => {
+    const payload = event?.payload;
+    if (!payload || typeof payload !== 'object') return;
+    updateProgress = payload;
+    updateInstalling = true;
+    renderUpdate();
+  })
+    .then((unlisten) => {
+      unlistenUpdateProgress = unlisten;
+    })
+    .catch(() => {});
 }
 window.addEventListener('beforeunload', () => {
-  try {
-    if (typeof unlistenTopmost === 'function') unlistenTopmost();
-  } catch {
-    // 忽略卸载阶段的事件注销错误
+  for (const unlisten of [unlistenTopmost, unlistenUpdateInfo, unlistenUpdateProgress]) {
+    try {
+      if (typeof unlisten === 'function') unlisten();
+    } catch {
+      // 忽略卸载阶段的事件注销错误
+    }
   }
 });
 
