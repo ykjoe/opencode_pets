@@ -2,6 +2,7 @@
 
 mod always_on_top;
 mod anim;
+mod autostart;
 mod commands;
 mod config;
 mod launcher;
@@ -19,6 +20,11 @@ fn main() {
             commands::apply_window_settings(app.handle(), &cfg);
             always_on_top::start(app.handle());
             anim::start(app.handle());
+            // 后台校正开机自启动注册状态，避免阻塞启动；失败只记日志，不影响应用运行。
+            let autostart_enabled = cfg.autostart;
+            std::thread::spawn(move || {
+                let _ = autostart::sync(autostart_enabled);
+            });
             if let Err(e) = menu::setup_tray(app.handle()) {
                 logging::log("ERROR", format!("初始化系统托盘失败: {e}"));
             }

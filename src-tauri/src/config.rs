@@ -79,6 +79,22 @@ where
     })
 }
 
+fn deserialize_bool_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(serde_json::Value::String(s)) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "yes" | "on"
+        ),
+        Some(serde_json::Value::Number(n)) => n.as_i64().is_some_and(|i| i != 0),
+        _ => false,
+    })
+}
+
 fn deserialize_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
 where
     D: Deserializer<'de>,
@@ -146,6 +162,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_false() -> bool {
+    false
+}
+
 /// 应用持久化配置。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppConfig {
@@ -158,6 +178,9 @@ pub struct AppConfig {
     /// 宠物窗口是否始终置顶。
     #[serde(default = "default_true", deserialize_with = "deserialize_bool_true")]
     pub always_on_top: bool,
+    /// 是否在登录系统时自动启动 OpenCode Pets（WSL/WSLg 下通过 Windows 登录计划任务实现）。
+    #[serde(default = "default_false", deserialize_with = "deserialize_bool_false")]
+    pub autostart: bool,
     /// 菜单、设置、日志等界面窗口的主题偏好。
     #[serde(default, deserialize_with = "deserialize_theme")]
     pub theme: ThemePreference,
@@ -225,6 +248,7 @@ impl Default for AppConfig {
             servers: Vec::new(),
             active_server_id: None,
             always_on_top: true,
+            autostart: false,
             theme: ThemePreference::System,
             opencode_desktop_path: String::new(),
             opencode_cli_path: String::new(),
@@ -451,6 +475,7 @@ mod tests {
         let cfg: AppConfig =
             serde_json::from_str(r#"{"servers":[],"active_server_id":null}"#).unwrap();
         assert!(cfg.always_on_top);
+        assert!(!cfg.autostart);
         assert_eq!(cfg.theme, ThemePreference::System);
         assert!(cfg.opencode_desktop_path.is_empty());
         assert!(cfg.opencode_cli_path.is_empty());
@@ -542,6 +567,7 @@ mod tests {
                 ],
                 "active_server_id": 42,
                 "always_on_top": "no",
+                "autostart": "oops",
                 "theme": 123,
                 "opencode_desktop_path": 5,
                 "pet_scale": "large",
@@ -558,6 +584,7 @@ mod tests {
         assert_eq!(cfg.servers[1].name, "123");
         assert_eq!(cfg.active_server_id, None);
         assert!(!cfg.always_on_top);
+        assert!(!cfg.autostart);
         assert_eq!(cfg.theme, ThemePreference::System);
         assert_eq!(cfg.opencode_desktop_path, "5");
         assert_eq!(cfg.pet_hover_font_size, 16.0);
@@ -568,6 +595,18 @@ mod tests {
         assert_eq!(normalized.pet_scale, 1.0);
         assert_eq!(normalized.pet_bubble_font_size, 12.0);
         assert_eq!(normalized.pet_hover_font_size, 16.0);
+    }
+
+    #[test]
+    fn autostart_accepts_tolerant_bool_values() {
+        let cfg = parse_config_str(r#"{"autostart":"yes"}"#).unwrap();
+        assert!(cfg.autostart);
+        let cfg = parse_config_str(r#"{"autostart":"off"}"#).unwrap();
+        assert!(!cfg.autostart);
+        let cfg = parse_config_str(r#"{"autostart":1}"#).unwrap();
+        assert!(cfg.autostart);
+        let cfg = parse_config_str(r#"{"autostart":[]}"#).unwrap();
+        assert!(!cfg.autostart);
     }
 
     #[test]

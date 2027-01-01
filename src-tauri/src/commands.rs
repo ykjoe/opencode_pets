@@ -236,18 +236,50 @@ pub fn monitor_get_config() -> Result<AppConfig, String> {
 }
 
 /// 保存应用配置并通知宠物窗口重新连接。
+///
+/// 保存前先把开机自启动同步到目标状态：若系统注册失败，直接返回错误且不覆盖已保存配置；
+/// 若随后写配置文件失败，则尽力把系统自启动状态回滚到保存前的值。
 #[command]
 pub fn monitor_save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
-    let saved = config::save_config(config)?;
+    let previous = config::load_config();
+    let candidate = config::normalize_config(config)?;
+    let autostart_changed = candidate.autostart != previous.autostart;
+    if autostart_changed {
+        crate::autostart::sync(candidate.autostart)?;
+    }
+    let saved = match config::save_config(candidate) {
+        Ok(saved) => saved,
+        Err(e) => {
+            if autostart_changed
+                && let Err(rollback_err) = crate::autostart::sync(previous.autostart)
+            {
+                logging::log(
+                    "ERROR",
+                    format!("保存配置失败后回滚开机自启动失败: {rollback_err}"),
+                );
+            }
+            return Err(e);
+        }
+    };
+    if autostart_changed {
+        logging::log(
+            "INFO",
+            format!(
+                "开机自启动已{}",
+                if saved.autostart { "启用" } else { "禁用" }
+            ),
+        );
+    }
     apply_window_settings(&app, &saved);
     crate::menu::refresh_tray_menu(&app);
     logging::log(
         "INFO",
         format!(
-            "配置已保存: servers={} active_server_id={:?} pet_scale={}",
+            "配置已保存: servers={} active_server_id={:?} pet_scale={} autostart={}",
             saved.servers.len(),
             saved.active_server_id,
-            saved.pet_scale
+            saved.pet_scale,
+            saved.autostart
         ),
     );
     let _ = app.emit("config-changed", serde_json::json!({ "ok": true }));

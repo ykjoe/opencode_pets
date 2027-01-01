@@ -24,6 +24,7 @@ const saveBtn = document.getElementById('btn-save');
 const statusEl = document.getElementById('save-status');
 const alwaysOnTopEl = document.getElementById('opt-always-on-top');
 const alwaysOnTopAppearanceEl = document.getElementById('opt-always-on-top-appearance');
+const autostartEl = document.getElementById('opt-autostart');
 const petScaleEl = document.getElementById('opt-pet-scale');
 const petScaleValueEl = document.getElementById('pet-scale-value');
 const petBubbleFontEl = document.getElementById('opt-pet-bubble-font');
@@ -61,6 +62,7 @@ let state = {
   servers: [],
   active_server_id: null,
   always_on_top: true,
+  autostart: false,
   theme: 'system',
   opencode_desktop_path: '',
   opencode_cli_path: '',
@@ -154,6 +156,7 @@ function syncDisplayControls() {
   idlePlaySecsValueEl.textContent = formatIdlePlaySecs(idleSecs);
   alwaysOnTopEl.checked = Boolean(state.always_on_top);
   alwaysOnTopAppearanceEl.checked = Boolean(state.always_on_top);
+  autostartEl.checked = state.autostart === true;
 }
 
 function probeStatusHtml() {
@@ -557,6 +560,7 @@ async function load() {
       servers: Array.isArray(cfg?.servers) ? cfg.servers : [],
       active_server_id: cfg?.active_server_id || null,
       always_on_top: cfg?.always_on_top !== false,
+      autostart: cfg?.autostart === true,
       theme: cfg?.theme || 'system',
       opencode_desktop_path: cfg?.opencode_desktop_path || '',
       opencode_cli_path: cfg?.opencode_cli_path || '',
@@ -667,6 +671,11 @@ alwaysOnTopAppearanceEl.addEventListener('change', () => {
   state.always_on_top = alwaysOnTopAppearanceEl.checked;
   alwaysOnTopEl.checked = state.always_on_top;
   setStatus('窗口置顶将在保存设置后生效', '');
+});
+
+autostartEl.addEventListener('change', () => {
+  state.autostart = autostartEl.checked;
+  setStatus('开机自启动将在保存设置后生效', '');
 });
 
 petScaleEl.addEventListener('input', () => {
@@ -887,6 +896,7 @@ saveBtn.addEventListener('click', async () => {
       })),
       active_server_id: state.active_server_id || null,
       always_on_top: Boolean(state.always_on_top),
+      autostart: Boolean(state.autostart),
       theme: state.theme || 'system',
       opencode_desktop_path: desktopPathEl.value || '',
       opencode_cli_path: cliPathEl.value || '',
@@ -903,6 +913,7 @@ saveBtn.addEventListener('click', async () => {
       servers: Array.isArray(saved?.servers) ? saved.servers : [],
       active_server_id: saved?.active_server_id || null,
       always_on_top: saved?.always_on_top !== false,
+      autostart: saved?.autostart === true,
       theme: saved?.theme || 'system',
       opencode_desktop_path: saved?.opencode_desktop_path || '',
       opencode_cli_path: saved?.opencode_cli_path || '',
