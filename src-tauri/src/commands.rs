@@ -458,7 +458,7 @@ fn drag_origin() -> &'static Mutex<Option<(i32, i32)>> {
 /// 判断窗口是否运行在 Wayland 后端：Wayland 不允许客户端用 `set_position` 定位顶层窗口，
 /// 自定义拖拽无效，必须交给合成器的交互式移动（`start_dragging`）。
 #[cfg(all(unix, not(target_os = "macos")))]
-fn is_wayland_window(window: &WebviewWindow) -> bool {
+pub(crate) fn is_wayland_window(window: &WebviewWindow) -> bool {
     use gtk::prelude::*;
     window
         .gtk_window()
@@ -515,12 +515,13 @@ pub fn pet_drag_move(
         .map_err(|e| e.to_string())
 }
 
-/// 结束拖拽并清理起点记录。
+/// 结束拖拽、清理起点记录并保存当前窗口位置（供下次启动恢复）。
 #[command]
-pub fn pet_drag_end() -> Result<(), String> {
+pub fn pet_drag_end(window: WebviewWindow) -> Result<(), String> {
     *drag_origin()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    crate::pet_position::save_after_move(&window);
     Ok(())
 }
 

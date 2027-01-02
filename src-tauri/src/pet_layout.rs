@@ -234,6 +234,8 @@ pub fn apply_pet_window_layout(app: &AppHandle, cfg: &AppConfig) {
     {
         logging::log("WARN", format!("调整宠物窗口位置失败: {e}"));
     }
+    // 布局夹紧或本体中心补偿可能改变窗口左上角；原生平台据此更新保存的位置。
+    crate::pet_position::save_on_layout_change(app);
 }
 
 /// 把目标窗口位置（物理像素）夹进其中心所在显示器的工作区，避免拖拽把宠物移出屏幕。

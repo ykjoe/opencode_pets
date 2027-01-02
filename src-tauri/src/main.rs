@@ -9,16 +9,20 @@ mod launcher;
 mod logging;
 mod menu;
 mod pet_layout;
+mod pet_position;
 mod skins;
 mod updater;
 
 fn main() {
     logging::init();
 
-    let result = tauri::Builder::default()
+    let app = match tauri::Builder::default()
         .setup(|app| {
             let cfg = config::load_config();
+            // 先读取上次位置，避免随后的首次布局把它覆盖成系统默认位置。
+            let saved_position = pet_position::load_saved_position();
             commands::apply_window_settings(app.handle(), &cfg);
+            pet_position::restore_or_default(app.handle(), saved_position);
             always_on_top::start(app.handle());
             anim::start(app.handle());
             // 后台校正开机自启动注册状态，避免阻塞启动；失败只记日志，不影响应用运行。
@@ -70,12 +74,20 @@ fn main() {
             pet_layout::pet_hover_set_visible,
             anim::pet_anim_set_active,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+    {
+        Ok(app) => app,
+        Err(e) => {
+            logging::log("ERROR", format!("Tauri 应用初始化失败: {e}"));
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { .. } = event {
+            pet_position::save_on_exit(app_handle);
+        }
+    });
 
     always_on_top::shutdown();
-
-    if let Err(e) = result {
-        logging::log("ERROR", format!("Tauri 应用运行失败: {e}"));
-        std::process::exit(1);
-    }
 }
